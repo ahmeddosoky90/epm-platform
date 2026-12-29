@@ -166,7 +166,15 @@ async function waitFor(serviceId, deployId, minutes = 30) {
 
 async function deploy(sha) {
   const svc = await requireService();
-  const d = await render("POST", `/services/${svc.id}/deploys`, { clearCache: "do_not_clear", ...(sha ? { commitId: sha } : {}) });
+  let d = await render("POST", `/services/${svc.id}/deploys`, { clearCache: "do_not_clear", ...(sha ? { commitId: sha } : {}) });
+  // Render answers 202 with no body when the deploy is queued behind one already running
+  // (for example the first build of a new service). Follow the newest deploy instead.
+  if (!d?.id) {
+    await sleep(5_000);
+    const list = await render("GET", `/services/${svc.id}/deploys?limit=1`);
+    d = list?.[0]?.deploy ?? list?.[0];
+    if (!d?.id) die("Render accepted the deploy but returned no deploy id");
+  }
   console.log(`Started deploy ${d.id}${sha ? ` of ${sha.slice(0, 7)}` : ""}.`);
   await waitFor(svc.id, d.id);
   await health(svc.serviceDetails?.url);
