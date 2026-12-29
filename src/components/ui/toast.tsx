@@ -16,7 +16,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), kind === "err" ? 7000 : 3500);
   }, []);
   const ok = useCallback((t: string) => push("ok", tr(t)), [push, tr]);
-  const err = useCallback((e: unknown) => push("err", tr(e instanceof Error ? e.message : String(e))), [push, tr]);
+  const err = useCallback((e: unknown) => push("err", tr.msg(e instanceof Error ? e.message : String(e))), [push, tr]);
   return (
     <Ctx.Provider value={{ ok, err }}>
       {children}

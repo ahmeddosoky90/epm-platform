@@ -16,7 +16,7 @@ export default async function Profile() {
     prisma.auditLog.findMany({ where: { userId: ctx.user.id, eventType: { startsWith: "auth." } }, orderBy: { createdAt: "desc" }, take: 15 }),
   ]);
   return (<>
-    <PageHeader title={tr("Profile & security")} subtitle={tr("{0} in {1}", ctx.roleName, ctx.workspace.name)} />
+    <PageHeader title={tr("Profile & security")} subtitle={tr("{0} in {1}", tr(ctx.roleName), ctx.workspace.name)} />
     <div className="grid lg:grid-cols-3 gap-4">
       <Card title={tr("Profile")}><AvatarForm name={u.name} src={u.avatarUrl} /><ProfileForm user={u} /></Card>
       <Card title={tr("Password")}><PasswordForm /><p className="text-xs muted mt-3">{tr("Last changed {0}", tr.dateTime(u.passwordChangedAt))}</p></Card>

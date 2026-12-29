@@ -45,7 +45,7 @@ export function IssueSearch({ initialJql, lockedPrefix, showFilters = true, canE
         {canExport && <a className="btn-secondary" href={`/api/export/issues?format=csv&jql=${encodeURIComponent(full)}`}>{tr("CSV")}</a>}
       </form>
       {showFilters && <div className="flex gap-2 items-center mb-4 flex-wrap text-xs">
-        <input id="save-name" className="input !h-7 !w-44 text-xs" placeholder={tr("Filter name to save")} /><label className="flex items-center gap-1"><input id="save-shared" type="checkbox" />{tr("share")}</label>
+        <input id="save-name" className="input !h-7 !w-44 text-xs" placeholder={tr("Filter name to save")} aria-label={tr("Filter name to save")} /><label className="flex items-center gap-1"><input id="save-shared" type="checkbox" />{tr("share")}</label>
         <span className="muted ms-2">{tr("Saved:")}</span>{filters.map((f) => <button key={f.id} className="chip bg-accent-soft text-accent h-6 px-2.5" onClick={() => { setJql(f.jql); load(f.jql); }}>{f.name}{f.shared ? " ·" : ""}</button>)}
         <span className="muted ms-2">{tr("Fields: project status statusCategory assignee reporter priority type labels sprint dueDate created updated resolved summary~ text~ storyPoints showStopper severity parent · functions: currentUser() today() now() openSprints() startOfWeek() -7d")}</span>
       </div>}

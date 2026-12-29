@@ -50,10 +50,10 @@ export default async function ProjectOverview({ params }: { params: Promise<{ ke
             {[
               ["Manager", users[p.managerId ?? ""] ?? "—"], ["Sponsor", p.sponsor ?? "—"], ["Business owner", p.businessOwner ?? "—"],
               ["Portfolio", full.portfolio ? <Link className="text-accent" href={`/portfolios/${full.portfolio.id}`}>{full.portfolio.name}</Link> : "—"], ["Program", full.program?.name ?? "—"], ["Business unit", p.businessUnit ?? "—"],
-              ["Methodology", p.methodology], ["Priority", p.priority], ["Complexity", p.complexity ?? "—"],
+              ["Methodology", tr(p.methodology)], ["Priority", tr(p.priority)], ["Complexity", tr(p.complexity ?? "—")],
               ["Planned", `${tr.date(p.startDate, tz)} → ${tr.date(p.plannedEndDate, tz)}`], ["Actual", `${tr.date(p.actualStartDate, tz)} → ${tr.date(p.actualEndDate, tz)}`],
               ["Objectives", full.objectives.map((o) => o.objective.code).join(", ") || "—"],
-            ].map(([k, v], i) => <div key={i}><dt className="text-xs muted">{k}</dt><dd className="font-medium">{v}</dd></div>)}
+            ].map(([k, v], i) => <div key={i}><dt className="text-xs muted">{tr(k)}</dt><dd className="font-medium">{v}</dd></div>)}
           </dl>
         </Card>
         <Card title={tr("Issues by status")}><Donut data={stats.byStatus} /></Card>
@@ -81,7 +81,7 @@ export default async function ProjectOverview({ params }: { params: Promise<{ ke
           {reports.length === 0 ? <Empty title={tr("No status reports yet")} /> : <ul>{reports.map((r) => <li key={r.id} className="px-4 py-2.5 border-t border-line text-sm"><div className="flex items-center gap-2 mb-0.5"><Health h={r.health} /><span className="text-xs muted">{tr.date(r.createdAt, tz)}</span></div><div>{r.summary}</div>{r.nextSteps && <div className="text-xs muted mt-0.5">{tr("Next: {0}", r.nextSteps)}</div>}</li>)}</ul>}
         </Card>
         <Card title={tr("Recent activity")} pad={false}>
-          {activity.length === 0 ? <Empty title={tr("No activity")} /> : <ul>{activity.map((a) => <li key={a.id} className="px-4 py-2 border-t border-line text-xs"><span className="font-medium">{users[a.userId] ?? tr("Someone")}</span> {a.field === "created" ? tr("created") : a.field === "status" ? tr("moved to {0}", a.toValue) : tr("updated {0} on", a.field)} <Link className="text-accent" href={`/issues/${a.issue.key}`}>{a.issue.key}</Link> <span className="muted">· {tr.ago(a.createdAt)}</span></li>)}</ul>}
+          {activity.length === 0 ? <Empty title={tr("No activity")} /> : <ul>{activity.map((a) => <li key={a.id} className="px-4 py-2 border-t border-line text-xs"><span className="font-medium">{users[a.userId] ?? tr("Someone")}</span> {a.field === "created" ? tr("created") : a.field === "status" ? tr("moved to {0}", tr(a.toValue)) : tr("updated {0} on", tr(a.field))} <Link className="text-accent" href={`/issues/${a.issue.key}`}>{a.issue.key}</Link> <span className="muted">· {tr.ago(a.createdAt)}</span></li>)}</ul>}
         </Card>
       </div>
     </div>

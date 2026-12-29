@@ -53,7 +53,7 @@ export function DocumentLibrary({ projectKey, docs, gates, users, categories, ca
     <Modal open={!!hist} onClose={() => setHist(null)} title={tr("Versions · {0}", hist?.title ?? "")}>
       <ul className="divide-y divide-line text-sm">{hist?.versions.map((v) => <li key={v.id} className="flex items-center justify-between py-2"><span><b>v{v.version}</b> · {v.fileName} · {kb(v.sizeBytes)}<br /><span className="text-xs muted">{new Date(v.createdAt).toLocaleString("en-GB")} · {users[v.uploadedById]}</span></span><a className="btn-secondary btn-sm" href={`/api/documents/${hist.id}?version=${v.version}`}>{tr("Download")}</a></li>)}</ul>
     </Modal>
-    <Confirm open={!!del} title={tr("Delete document?")} body={tr("“{0}” and all {1} version(s) will be removed. This is recorded in the audit log.", del?.title, del?.versions.length)} danger onCancel={() => setDel(null)} onConfirm={() => { const d = del!; setDel(null); act(() => apiFetch(`/api/documents/${d.id}`, { method: "DELETE" }), tr("Document deleted")); }} />
+    <Confirm open={!!del} title={tr("Delete document?")} body={tr("“{0}” and all its versions ({1}) will be removed. This is recorded in the audit log.", del?.title, del?.versions.length)} danger onCancel={() => setDel(null)} onConfirm={() => { const d = del!; setDel(null); act(() => apiFetch(`/api/documents/${d.id}`, { method: "DELETE" }), tr("Document deleted")); }} />
   </>);
 }
 

@@ -52,7 +52,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
 
   return (<>
     <PageHeader title={tr("Financials")} subtitle={tr("All amounts in {0}. Foreign-currency transactions are converted at the rate effective on their date.", c)}
-      actions={<div className="flex gap-2 print:hidden"><PrintButton />
+      actions={<div className="flex flex-wrap gap-2 print:hidden"><PrintButton />
         <form method="get"><select name="portfolio" defaultValue={sp.portfolio ?? ""} className="input !w-auto" aria-label={tr("Portfolio")}><option value="">{tr("All portfolios")}</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select> <button className="btn-secondary">{tr("Filter")}</button></form>
         {can(ctx, "report:export") && <a className="btn-secondary" href="/api/export/projects?format=xlsx">{tr("Export")}</a>}
       </div>} />

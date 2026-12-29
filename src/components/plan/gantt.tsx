@@ -15,10 +15,10 @@ const ZOOM = { week: 28, month: 7, quarter: 2.4 } as const;
 const d10 = (s: string) => s.slice(0, 10);
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // Deterministic formatting (server and browser ICU data differ, which breaks hydration)
-const fmt = (s: string) => { const d = new Date(s); return `${String(d.getUTCDate()).padStart(2, "0")} ${MON[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}`; };
+const day = (s: string) => { const d = new Date(s); return `${String(d.getUTCDate()).padStart(2, "0")} ${MON[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}`; };
 
 export function Gantt({ projectKey, tasks, deps, canEdit, baselines, now }: { now: number; projectKey: string; tasks: GTask[]; deps: GDep[]; canEdit: boolean; baselines: { id: string; name: string; createdAt: string }[] }) {
-  const tr = useT();
+  const tr = useT(); const fmt = (s: string) => tr.month(day(s));
   const [zoom, setZoom] = useState<keyof typeof ZOOM>("month");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [critOnly, setCritOnly] = useState(false); const [showBase, setShowBase] = useState(true);
@@ -46,7 +46,7 @@ export function Gantt({ projectKey, tasks, deps, canEdit, baselines, now }: { no
     const out: { x: number; label: string }[] = [];
     const d = new Date(origin);
     while (d.getTime() < origin + days * DAY) {
-      out.push({ x: (d.getTime() - origin) / DAY * px, label: zoom === "week" ? `${d.getUTCDate()} ${MON[d.getUTCMonth()]}` : zoom === "quarter" ? (d.getUTCMonth() === 0 ? tr("Jan {0}", d.getUTCFullYear()) : MON[d.getUTCMonth()][0]) : `${MON[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}` });
+      out.push({ x: (d.getTime() - origin) / DAY * px, label: zoom === "week" ? tr.month(`${d.getUTCDate()} ${MON[d.getUTCMonth()]}`) : zoom === "quarter" ? (d.getUTCMonth() === 0 ? tr("Jan {0}", d.getUTCFullYear()) : tr.month(MON[d.getUTCMonth()])[0]) : tr.month(`${MON[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}`) });
       if (zoom === "week") d.setUTCDate(d.getUTCDate() + 7); else d.setUTCMonth(d.getUTCMonth() + 1);
     }
     return out;
@@ -72,7 +72,7 @@ export function Gantt({ projectKey, tasks, deps, canEdit, baselines, now }: { no
       <div className="card p-3"><div className="text-xs muted">{tr("Behind schedule")}</div><div className="text-xl font-semibold" style={{ color: behind ? "#ff9f0a" : undefined }}>{behind}</div></div>
     </div>
     <div className="flex flex-wrap items-center gap-2 mb-3">
-      <div className="inline-flex rounded-lg bg-black/5 dark:bg-white/10 p-0.5" role="group" aria-label={tr("Zoom")}>{(Object.keys(ZOOM) as (keyof typeof ZOOM)[]).map((z) => <button key={z} onClick={() => setZoom(z)} className={`px-3 h-7 text-xs rounded-md capitalize ${zoom === z ? "bg-[var(--card)] shadow-sm font-medium" : ""}`}>{z}</button>)}</div>
+      <div className="inline-flex rounded-lg bg-black/5 dark:bg-white/10 p-0.5" role="group" aria-label={tr("Zoom")}>{(Object.keys(ZOOM) as (keyof typeof ZOOM)[]).map((z) => <button key={z} onClick={() => setZoom(z)} className={`px-3 h-7 text-xs rounded-md capitalize ${zoom === z ? "bg-[var(--card)] shadow-sm font-medium" : ""}`}>{tr(z)}</button>)}</div>
       <label className="text-xs flex items-center gap-1.5"><input type="checkbox" checked={critOnly} onChange={(e) => setCritOnly(e.target.checked)} />{tr("Critical path only")}</label>
       <label className="text-xs flex items-center gap-1.5"><input type="checkbox" checked={showBase} onChange={(e) => setShowBase(e.target.checked)} />{tr("Show baseline")}</label>
       <button className="btn-ghost btn-sm" onClick={() => { const t = scroller.current; if (t) t.scrollLeft = x(now) - 200; }}>{tr("Today")}</button>
@@ -139,7 +139,7 @@ export function Gantt({ projectKey, tasks, deps, canEdit, baselines, now }: { no
 }
 
 function TaskModal({ open, onClose, title, task, projectKey, tasks, deps, readOnly, onDone }: { open: boolean; onClose: () => void; title: string; task?: GTask; projectKey: string; tasks: GTask[]; deps: GDep[]; readOnly?: boolean; onDone: () => void }) {
-  const tr = useT();
+  const tr = useT(); const fmt = (s: string) => tr.month(day(s));
   const today = new Date().toISOString().slice(0, 10);
   const [f, setF] = useState({ name: task?.name ?? "", start: task ? d10(task.start) : today, finish: task ? d10(task.finish) : today, percentComplete: task?.percentComplete ?? 0, isMilestone: task?.isMilestone ?? false, resourceNames: task?.resourceNames.join(", ") ?? "", parentId: task?.parentId ?? "" });
   const [dep, setDep] = useState({ predecessorId: "", type: "FS", lagDays: 0 });
@@ -199,7 +199,7 @@ function ImportModal({ open, onClose, projectKey, hasTasks, onDone }: { open: bo
         const fd = new FormData(); fd.set("file", file); fd.set("mode", mode);
         try {
           const r = await apiFetch<{ tasks: number; links: number; created: number; updated: number; warnings: string[] }>(`/api/projects/${projectKey}/plan/import`, { method: "POST", body: fd });
-          toast.ok(tr("Imported {0} tasks and {1} dependencies ({2} new, {3} updated){4}", r.tasks, r.links, r.created, r.updated, r.warnings.length ? tr(". {0} warning(s): {1}", r.warnings.length, r.warnings.slice(0, 2).join("; ")) : ""));
+          toast.ok(tr("Imported {0} tasks and {1} dependencies ({2} new, {3} updated){4}", r.tasks, r.links, r.created, r.updated, r.warnings.length ? tr(". Warnings ({0}): {1}", r.warnings.length, r.warnings.slice(0, 2).join("; ")) : ""));
           onDone();
         } catch (x) { toast.err(x); } finally { setBusy(false); }
       }}>

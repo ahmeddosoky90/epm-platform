@@ -121,7 +121,7 @@ export async function deleteRole(ctx: Ctx, id: string) {
   const r = await prisma.role.findFirst({ where: { id, workspaceId: ctx.workspaceId }, include: { _count: { select: { members: true } } } });
   if (!r) throw notFound("Role");
   if (r.isSystem) throw badRequest("System roles cannot be deleted");
-  if (r._count.members) throw badRequest(`${r._count.members} user(s) still have this role`);
+  if (r._count.members) throw badRequest(`Users who still have this role: ${r._count.members}`);
   await prisma.role.delete({ where: { id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "role.deleted", entityType: "Role", entityId: id, before: { name: r.name, permissions: r.permissions }, ip: ctx.ip });
 }
@@ -160,7 +160,7 @@ export async function changeWorkflow(ctx: Ctx, id: string, op: z.infer<typeof wo
       case "deleteStatus": {
         own(op.id);
         const used = await tx.issue.count({ where: { statusId: op.id } });
-        if (used) throw badRequest(`${used} issue(s) are in this status. Move them first.`);
+        if (used) throw badRequest(`Issues in this status: ${used}. Move them first.`);
         if (wf.statuses.find((s) => s.id === op.id)?.isInitial) throw badRequest("Choose another initial status first");
         await tx.workflowStatus.delete({ where: { id: op.id } }); break;
       }
@@ -221,7 +221,7 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
       const data = { code: c.code, title: c.title, description: c.description, targetDate: c.targetDate === undefined ? undefined : c.targetDate ? new Date(c.targetDate + "T00:00:00Z") : null };
       if (c.action === "create") { need("code", "title"); result = await prisma.strategicObjective.create({ data: { ...data, code: c.code!, title: c.title!, workspaceId: ws } }); }
       else if (c.action === "update") { await mine(prisma.strategicObjective); result = await prisma.strategicObjective.update({ where: { id: c.id }, data }); }
-      else { await mine(prisma.strategicObjective); const n = await prisma.projectObjective.count({ where: { objectiveId: c.id } }); if (n) throw badRequest(`${n} project(s) are linked to this objective`); await prisma.strategicObjective.delete({ where: { id: c.id } }); }
+      else { await mine(prisma.strategicObjective); const n = await prisma.projectObjective.count({ where: { objectiveId: c.id } }); if (n) throw badRequest(`Projects linked to this objective: ${n}`); await prisma.strategicObjective.delete({ where: { id: c.id } }); }
       break;
     }
     case "template": {
@@ -250,14 +250,14 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
     case "lifecycleStage":
       if (c.action === "create") { need("name"); result = await prisma.lifecycleStage.create({ data: { workspaceId: ws, name: c.name!, requiresApproval: !!c.requiresApproval, sortOrder: c.sortOrder ?? (await prisma.lifecycleStage.count({ where: { workspaceId: ws } })) } }); }
       else if (c.action === "update") { await mine(prisma.lifecycleStage); result = await prisma.lifecycleStage.update({ where: { id: c.id }, data: { name: c.name, requiresApproval: c.requiresApproval, sortOrder: c.sortOrder } }); }
-      else { await mine(prisma.lifecycleStage); const n = await prisma.project.count({ where: { lifecycleStageId: c.id } }); if (n) throw badRequest(`${n} project(s) are in this stage`); await prisma.lifecycleStage.delete({ where: { id: c.id } }); }
+      else { await mine(prisma.lifecycleStage); const n = await prisma.project.count({ where: { lifecycleStageId: c.id } }); if (n) throw badRequest(`Projects in this stage: ${n}`); await prisma.lifecycleStage.delete({ where: { id: c.id } }); }
       break;
     case "gate":
       if (c.action === "create") { need("name"); const g = await prisma.governanceStageDef.create({ data: { workspaceId: ws, name: c.name!, checklist: c.checklist ?? [], approverRoles: c.approverRoles ?? [], validityDays: c.validityDays ?? null, sortOrder: await prisma.governanceStageDef.count({ where: { workspaceId: ws } }) } });
         const projects = await prisma.project.findMany({ where: { workspaceId: ws, archivedAt: null }, select: { id: true } });
         await prisma.projectGate.createMany({ data: projects.map((p) => ({ projectId: p.id, stageId: g.id })), skipDuplicates: true }); result = g; }
       else if (c.action === "update") { await mine(prisma.governanceStageDef); result = await prisma.governanceStageDef.update({ where: { id: c.id }, data: { name: c.name, checklist: c.checklist, approverRoles: c.approverRoles, validityDays: c.validityDays } }); }
-      else { await mine(prisma.governanceStageDef); const n = await prisma.projectGate.count({ where: { stageId: c.id, status: { not: "NOT_STARTED" } } }); if (n) throw badRequest(`${n} project gate(s) already used this definition`); await prisma.projectGate.deleteMany({ where: { stageId: c.id } }); await prisma.governanceStageDef.delete({ where: { id: c.id } }); }
+      else { await mine(prisma.governanceStageDef); const n = await prisma.projectGate.count({ where: { stageId: c.id, status: { not: "NOT_STARTED" } } }); if (n) throw badRequest(`Project gates that already use this definition: ${n}`); await prisma.projectGate.deleteMany({ where: { stageId: c.id } }); await prisma.governanceStageDef.delete({ where: { id: c.id } }); }
       break;
     case "criterion":
       if (c.action === "create") { need("name", "weight"); result = await prisma.priorityCriterion.create({ data: { workspaceId: ws, name: c.name!, weight: c.weight!, sortOrder: await prisma.priorityCriterion.count({ where: { workspaceId: ws } }) } }); }
@@ -267,7 +267,7 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
     case "issueType":
       if (c.action === "create") { need("name"); result = await prisma.issueType.create({ data: { workspaceId: ws, name: c.name!, color: c.color, level: c.level ?? 2, icon: c.icon } }); }
       else if (c.action === "update") { await mine(prisma.issueType); result = await prisma.issueType.update({ where: { id: c.id }, data: { name: c.name, color: c.color, level: c.level, icon: c.icon } }); }
-      else { await mine(prisma.issueType); const t = await prisma.issueType.findUniqueOrThrow({ where: { id: c.id } }); if (t.isSystem) throw badRequest("Built-in issue types cannot be deleted"); const n = await prisma.issue.count({ where: { typeId: c.id } }); if (n) throw badRequest(`${n} issue(s) use this type`); await prisma.issueType.delete({ where: { id: c.id } }); }
+      else { await mine(prisma.issueType); const t = await prisma.issueType.findUniqueOrThrow({ where: { id: c.id } }); if (t.isSystem) throw badRequest("Built-in issue types cannot be deleted"); const n = await prisma.issue.count({ where: { typeId: c.id } }); if (n) throw badRequest(`Issues of this type: ${n}`); await prisma.issueType.delete({ where: { id: c.id } }); }
       break;
     case "customField":
       if (c.action === "create") { need("name", "fieldType"); const key = "cf_" + c.name!.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30); result = await prisma.customField.create({ data: { workspaceId: ws, key, name: c.name!, fieldType: c.fieldType!, required: !!c.required, issueTypeIds: c.issueTypeIds ?? [], options: c.options ?? [] } }); }

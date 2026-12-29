@@ -48,10 +48,10 @@ export default async function ResourcesPage({ searchParams }: { searchParams: Pr
     {!grid.rows.length ? <Empty title={tr("No resources match")}>{tr("Add people with “New resource”, or clear the filters.")}</Empty> : (
       <Card title={tr("Capacity heatmap")} action={<span className="text-xs muted">{tr("Cell = % of available hours allocated · red &gt; 100%")}</span>} pad={false} className="mb-4 overflow-x-auto">
         <table className="table min-w-[900px]">
-          <thead><tr><th>{tr("Person")}</th><th>{tr("Department")}</th><th>{tr("Skills")}</th>{fin && <th className="text-end">{tr("Rate / h")}</th>}{grid.buckets.map((b) => <th key={b} className="text-center">{b}</th>)}<th /></tr></thead>
+          <thead><tr><th>{tr("Person")}</th><th>{tr("Department")}</th><th>{tr("Skills")}</th>{fin && <th className="text-end">{tr("Rate / h")}</th>}{grid.buckets.map((b) => <th key={b} className="text-center">{tr.month(b)}</th>)}<th /></tr></thead>
           <tbody>{grid.rows.map((r) => (
             <tr key={r.id}>
-              <td><div className="flex items-center gap-2"><Avatar name={r.name} /><div><div className="font-medium">{r.name}{r.overallocated && <Chip color="#ff3b30">{tr("over")}</Chip>}</div><div className="text-[11px] muted">{r.jobTitle ?? "—"} · {r.employmentType}{r.leaves.some((l) => l.endDate >= new Date()) ? tr(" · leave booked") : ""}</div></div></div></td>
+              <td><div className="flex items-center gap-2"><Avatar name={r.name} /><div><div className="font-medium">{r.name}{r.overallocated && <Chip color="#ff3b30">{tr("over")}</Chip>}</div><div className="text-[11px] muted">{r.jobTitle ?? "—"} · {tr(r.employmentType)}{r.leaves.some((l) => l.endDate >= new Date()) ? tr(" · leave booked") : ""}</div></div></div></td>
               <td className="text-xs">{r.department?.name ?? "—"}</td>
               <td className="text-xs max-w-[180px]"><div className="flex flex-wrap gap-1">{r.skills.map((s) => <Link key={s} href={`?skill=${encodeURIComponent(s)}`} className="chip !text-[10px]">{s}</Link>)}</div></td>
               {fin && <td className="text-end text-xs">{tr.money(r.hourlyRate, ctx.workspace.currency)}</td>}
@@ -63,7 +63,7 @@ export default async function ResourcesPage({ searchParams }: { searchParams: Pr
       </Card>)}
     <div className="grid lg:grid-cols-2 gap-4">
       <Card title={tr("This month by department (hours)")}>{deptUtil.length ? <Bars data={deptUtil} height={220} bars={[{ key: "Available", color: "#c7c7cc" }, { key: "Allocated", color: "#0a84ff" }]} /> : <Empty title={tr("No department data")} />}</Card>
-      <Card title={tr("Over-allocation detail")} pad={false}>{over.length ? <table className="table"><thead><tr><th>{tr("Person")}</th><th>{tr("Peak month")}</th><th>{tr("Projects")}</th></tr></thead><tbody>{over.map((r) => { const i = r.cells.reduce((m, c, j) => (c.utilisation > r.cells[m].utilisation ? j : m), 0); return <tr key={r.id}><td>{r.name}</td><td>{grid.buckets[i]} · <b style={{ color: "#ff3b30" }}>{Math.round(r.cells[i].utilisation)}%</b></td><td className="text-xs">{r.allocations.map((a) => `${a.project.key} ${a.percent}%`).join(", ")}</td></tr>; })}</tbody></table> : <Empty title={tr("Nobody is over-allocated")} />}</Card>
+      <Card title={tr("Over-allocation detail")} pad={false}>{over.length ? <table className="table"><thead><tr><th>{tr("Person")}</th><th>{tr("Peak month")}</th><th>{tr("Projects")}</th></tr></thead><tbody>{over.map((r) => { const i = r.cells.reduce((m, c, j) => (c.utilisation > r.cells[m].utilisation ? j : m), 0); return <tr key={r.id}><td>{r.name}</td><td>{tr.month(grid.buckets[i])} · <b style={{ color: "#ff3b30" }}>{Math.round(r.cells[i].utilisation)}%</b></td><td className="text-xs">{r.allocations.map((a) => `${a.project.key} ${a.percent}%`).join(", ")}</td></tr>; })}</tbody></table> : <Empty title={tr("Nobody is over-allocated")} />}</Card>
     </div>
   </>);
 }

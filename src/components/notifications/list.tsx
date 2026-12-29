@@ -18,8 +18,8 @@ export function NotificationList({ items }: { items: N[] }) {
         <li key={n.id} className={`flex items-start gap-3 px-4 py-3 ${n.readAt ? "" : "bg-accent/5"}`}>
           <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${n.readAt ? "bg-transparent" : "bg-accent"}`} aria-hidden />
           <div className="flex-1 min-w-0">
-            {n.link ? <Link href={n.link} className="text-sm font-medium hover:underline" onClick={() => !n.readAt && mark({ ids: [n.id] })}>{n.title}</Link> : <div className="text-sm font-medium">{n.title}</div>}
-            {n.body && <div className="text-sm muted line-clamp-2">{n.body}</div>}
+            {n.link ? <Link href={n.link} className="text-sm font-medium hover:underline" onClick={() => !n.readAt && mark({ ids: [n.id] })}>{tr.msg(n.title)}</Link> : <div className="text-sm font-medium">{tr.msg(n.title)}</div>}
+            {n.body && <div className="text-sm muted line-clamp-2">{tr.msg(n.body)}</div>}
             <div className="text-[11px] muted mt-0.5">{tr(n.kind.replace(".", " · "))} · {new Date(n.createdAt).toLocaleString("en-GB", { timeZone: "Africa/Cairo" })}</div>
           </div>
           <button className="btn-ghost btn-sm shrink-0" onClick={() => mark({ ids: [n.id], unread: !n.readAt ? undefined : true })}>{n.readAt ? tr("Mark unread") : tr("Mark read")}</button>

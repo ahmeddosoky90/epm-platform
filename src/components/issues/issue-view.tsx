@@ -28,9 +28,9 @@ export function IssueView({ data }: { data: any }) {
   const deleted = !!issue.deletedAt;
   const ro = !perms.edit || deleted;
 
-  const Field = ({ label, children }: { label: string; children: React.ReactNode }) => <div className="grid grid-cols-[110px_1fr] items-center gap-2 py-1.5"><span className="text-xs muted">{tr(label)}</span><div className="text-sm min-w-0">{children}</div></div>;
+  const Field = ({ label, children }: { label: string; children: React.ReactNode }) => <label className="grid grid-cols-[110px_1fr] items-center gap-2 py-1.5"><span className="text-xs muted">{tr(label)}</span><span className="block text-sm min-w-0">{children}</span></label>;
   const Sel = ({ value, onChange, options, empty }: { value: string | null; onChange: (v: string | null) => void; options: { v: string; l: string }[]; empty?: string }) =>
-    <select disabled={ro} className="input !h-8" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>{empty !== undefined && <option value="">{empty}</option>}{options.map((o) => <option key={o.v} value={o.v}>{tr(o.l)}</option>)}</select>;
+    <select disabled={ro} className="input !h-8" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>{empty !== undefined && <option value="">{tr(empty)}</option>}{options.map((o) => <option key={o.v} value={o.v}>{tr(o.l)}</option>)}</select>;
 
   return (
     <div>
@@ -43,7 +43,7 @@ export function IssueView({ data }: { data: any }) {
             <form onSubmit={(e) => { e.preventDefault(); patch({ summary: draft }); setEditing(null); }} className="flex gap-2 mb-4"><input autoFocus className="input !h-11 text-xl font-semibold" value={draft} onChange={(e) => setDraft(e.target.value)} /><button className="btn-primary !px-3"><Check className="h-4 w-4" /></button><button type="button" className="btn-secondary !px-3" onClick={() => setEditing(null)}><X className="h-4 w-4" /></button></form>
           ) : <h1 className={`h1 mb-4 ${ro ? "" : "cursor-text hover:bg-black/5 rounded-lg -mx-2 px-2"}`} onClick={() => { if (!ro) { setEditing("summary"); setDraft(issue.summary); } }}>{issue.summary}</h1>}
           <div className="flex flex-wrap gap-2 mb-6">
-            {perms.transition && !deleted && transitions.map((t: any) => <button key={t.id} disabled={busy} className="btn-secondary btn-sm" onClick={() => run(() => apiFetch(`/api/issues/${issue.key}/transitions`, { method: "POST", json: { transitionId: t.id } }), tr("Moved to {0}", t.toStatus.name))}>{t.name} → {tr(t.toStatus.name)}</button>)}
+            {perms.transition && !deleted && transitions.map((t: any) => <button key={t.id} disabled={busy} className="btn-secondary btn-sm" onClick={() => run(() => apiFetch(`/api/issues/${issue.key}/transitions`, { method: "POST", json: { transitionId: t.id } }), tr("Moved to {0}", tr(t.toStatus.name)))}>{tr(t.name)} {tr.lang === "ar" ? "←" : "→"} {tr(t.toStatus.name)}</button>)}
             <span className="flex-1" />
             {perms.comment && <button className="btn-secondary btn-sm" onClick={() => setModal("log")}><Clock className="h-3.5 w-3.5" />{tr("Log work")}</button>}
             {!ro && <button className="btn-secondary btn-sm" onClick={() => setModal("link")}><Link2 className="h-3.5 w-3.5" />{tr("Link")}</button>}
@@ -79,16 +79,16 @@ export function IssueView({ data }: { data: any }) {
               {editC?.id === c.id ? <form className="mt-1 space-y-2" onSubmit={async (e) => { e.preventDefault(); if (await run(() => apiFetch(`/api/issues/${issue.key}/comments/${c.id}`, { method: "PATCH", json: { body: editC!.body } }), tr("Comment updated"))) setEditC(null); }}><textarea className="input" rows={3} required aria-label={tr("Edit comment")} value={editC!.body} onChange={(e) => setEditC({ id: c.id, body: e.target.value })} /><div className="flex gap-2"><button className="btn-primary btn-sm" disabled={busy}>{tr("Save")}</button><button type="button" className="btn-secondary btn-sm" onClick={() => setEditC(null)}>{tr("Cancel")}</button></div></form>
                 : <div className="text-sm whitespace-pre-wrap break-words mt-0.5">{c.body}</div>}</div></div>)}
             {perms.comment && !deleted && <form className="flex gap-3" onSubmit={async (e) => { e.preventDefault(); if (!comment.trim()) return; await run(() => apiFetch(`/api/issues/${issue.key}/comments`, { method: "POST", json: { body: comment } }), tr("Comment added")); setComment(""); }}>
-              <textarea className="input" rows={2} placeholder={tr("Add a comment… use @firstname.lastname to mention")} value={comment} onChange={(e) => setComment(e.target.value)} /><button className="btn-primary self-end" disabled={busy || !comment.trim()}>{tr("Comment")}</button></form>}
+              <textarea className="input" rows={2} placeholder={tr("Add a comment… use @firstname.lastname to mention")} aria-label={tr("Add a comment")} value={comment} onChange={(e) => setComment(e.target.value)} /><button className="btn-primary self-end" disabled={busy || !comment.trim()}>{tr("Comment")}</button></form>}
           </div>}
-          {tab === "history" && <ul className="space-y-2">{issue.history.map((h: any) => <li key={h.id} className="text-xs flex gap-2"><span className="muted w-32 shrink-0">{tr.dateTime(h.createdAt, tz)}</span><span><span className="font-medium">{historyUsers[h.userId] ?? tr("System")}</span> {h.field === "created" ? "created the issue" : <>{tr("changed ")}<b>{h.field}</b>{h.fromValue != null && <>{tr(" from ")}<span className="line-through muted">{h.fromValue}</span></>}{h.toValue != null && <>{tr(" to ")}<span>{h.toValue}</span></>}</>}</span></li>)}</ul>}
+          {tab === "history" && <ul className="space-y-2">{issue.history.map((h: any) => <li key={h.id} className="text-xs flex gap-2"><span className="muted w-32 shrink-0">{tr.dateTime(h.createdAt, tz)}</span><span><span className="font-medium">{historyUsers[h.userId] ?? tr("System")}</span> {h.field === "created" ? tr("created the issue") : <>{tr("changed ")}<b>{tr(h.field)}</b>{h.fromValue != null && <>{tr(" from ")}<span className="line-through muted">{h.field === "status" ? tr(h.fromValue) : h.fromValue}</span></>}{h.toValue != null && <>{tr(" to ")}<span>{h.field === "status" ? tr(h.toValue) : h.toValue}</span></>}</>}</span></li>)}</ul>}
           {tab === "worklog" && (issue.workLogs.length === 0 ? <Empty title={tr("No work logged")} /> : <table className="table card"><thead><tr><th>{tr("Date")}</th><th>{tr("Who")}</th><th>{tr("Time")}</th><th>{tr("Note")}</th></tr></thead><tbody>{issue.workLogs.map((w: any) => <tr key={w.id}><td>{tr.date(w.workDate, tz)}</td><td>{w.user.name}</td><td>{tr.minutes(w.minutes)}</td><td className="muted">{w.note}</td></tr>)}</tbody></table>)}
         </div>
 
         <aside className="space-y-4">
           <div className="card p-4">
             <div className="flex items-center justify-between mb-3"><Chip color={issue.status.color}>{tr(issue.status.name)}</Chip>{issue.resolution && <span className="text-xs muted">{tr("Resolution: {0}", tr(issue.resolution))}</span>}</div>
-            <Field label={tr("Assignee")}><div className="flex gap-2 items-center"><Sel value={issue.assigneeId} empty="Unassigned" options={members.map((m: any) => ({ v: m.id, l: m.name }))} onChange={(v) => patch({ assigneeId: v })} />{!ro && issue.assigneeId !== me && <button className="text-xs text-accent whitespace-nowrap" onClick={() => patch({ assigneeId: me })}>{tr("Me")}</button>}</div></Field>
+            <Field label={tr("Assignee")}><span className="flex gap-2 items-center"><Sel value={issue.assigneeId} empty="Unassigned" options={members.map((m: any) => ({ v: m.id, l: m.name }))} onChange={(v) => patch({ assigneeId: v })} />{!ro && issue.assigneeId !== me && <button className="text-xs text-accent whitespace-nowrap" onClick={() => patch({ assigneeId: me })}>{tr("Me")}</button>}</span></Field>
             <Field label={tr("Reporter")}>{issue.reporter.name}</Field>
             <Field label={tr("Priority")}><Sel value={issue.priority} options={["Blocker", "Critical", "High", "Medium", "Low"].map((p) => ({ v: p, l: p }))} onChange={(v) => patch({ priority: v })} /></Field>
             <Field label={tr("Type")}><Sel value={issue.typeId} options={types.map((t: any) => ({ v: t.id, l: t.name }))} onChange={(v) => patch({ typeId: v })} /></Field>
@@ -123,7 +123,7 @@ export function IssueView({ data }: { data: any }) {
       <Modal open={modal === "move"} onClose={() => setModal(null)} title={tr("Move {0}", issue.key)}>
         <form onSubmit={async (e) => { e.preventDefault(); const k = new FormData(e.currentTarget).get("p") as string; const r: any = await run(() => apiFetch(`/api/issues/${issue.key}/move`, { method: "POST", json: { projectKey: k } }), tr("Moved")); if (r?.key) router.push(`/issues/${r.key}`); setModal(null); }}>
           <p className="text-sm muted mb-3">{tr("The issue gets a new key in the target project. The old key stays in its history and is never reused.")}</p>
-          <select name="p" className="input mb-4">{projects.filter((p: any) => p.key !== issue.project.key).map((p: any) => <option key={p.key} value={p.key}>{p.name} ({p.key})</option>)}</select>
+          <select name="p" aria-label={tr("Target project")} className="input mb-4">{projects.filter((p: any) => p.key !== issue.project.key).map((p: any) => <option key={p.key} value={p.key}>{p.name} ({p.key})</option>)}</select>
           <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setModal(null)}>{tr("Cancel")}</button><button className="btn-primary">{tr("Move")}</button></div>
         </form>
       </Modal>
@@ -139,11 +139,11 @@ function LinkModal({ open, onClose, issueKey, onDone }: { open: boolean; onClose
   const tr = useT();
   const [type, setType] = useState("BLOCKS|outward"); const [target, setTarget] = useState(""); const toast = useToast();
   return <Modal open={open} onClose={onClose} title={tr("Link issue")}><form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); const [t, d] = type.split("|"); try { await apiFetch(`/api/issues/${issueKey}/links`, { method: "POST", json: { targetKey: target.trim(), type: t, direction: d } }); toast.ok(tr("Linked")); onClose(); onDone(); } catch (x) { toast.err(x); } }}>
-    <select className="input" value={type} onChange={(e) => setType(e.target.value)}>
+    <select aria-label={tr("Link type")} className="input" value={type} onChange={(e) => setType(e.target.value)}>
       <option value="BLOCKS|outward">{tr("blocks")}</option><option value="BLOCKS|inward">{tr("is blocked by")}</option><option value="RELATES|outward">{tr("relates to")}</option>
       <option value="DUPLICATES|outward">{tr("duplicates")}</option><option value="DUPLICATES|inward">{tr("is duplicated by")}</option><option value="DEPENDS_ON|outward">{tr("depends on")}</option><option value="DEPENDS_ON|inward">{tr("is required by")}</option>
     </select>
-    <input className="input" placeholder={tr("Issue key, e.g. MBM-12")} value={target} onChange={(e) => setTarget(e.target.value)} required />
+    <input className="input" placeholder={tr("Issue key, e.g. MBM-12")} aria-label={tr("Issue key")} value={target} onChange={(e) => setTarget(e.target.value)} required />
     <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>{tr("Cancel")}</button><button className="btn-primary">{tr("Link")}</button></div>
   </form></Modal>;
 }

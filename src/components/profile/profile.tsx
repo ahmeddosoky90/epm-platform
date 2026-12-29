@@ -72,7 +72,7 @@ export function MfaPanel({ enabled }: { enabled: boolean }) {
 export function RevokeSessions({ others }: { others: number }) {
   const tr = useT();
   const toast = useToast(); const router = useRouter();
-  return <button className="btn-secondary" disabled={!others} onClick={async () => { try { const r = await apiFetch<{ revoked: number }>("/api/me", { method: "DELETE" }); toast.ok(tr("Signed out {0} other session(s)", r.revoked)); router.refresh(); } catch (x) { toast.err(x); } }}>{tr("Sign out other sessions ({0})", others)}</button>;
+  return <button className="btn-secondary" disabled={!others} onClick={async () => { try { const r = await apiFetch<{ revoked: number }>("/api/me", { method: "DELETE" }); toast.ok(tr("Other sessions signed out: {0}", r.revoked)); router.refresh(); } catch (x) { toast.err(x); } }}>{tr("Sign out other sessions ({0})", others)}</button>;
 }
 
 export function AvatarForm({ name, src }: { name: string; src: string | null }) {

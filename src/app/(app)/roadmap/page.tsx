@@ -40,7 +40,7 @@ export default async function Roadmap({ searchParams }: { searchParams: Promise<
     quarters.push({ label: `Q${Math.floor(d.getUTCMonth() / 3) + 1} ${d.getUTCFullYear()}`, left: pct(d), width: pct(n) - pct(d) });
   }
   const today = pct(new Date());
-  const keyOf = (p: (typeof projects)[number]) => (group === "program" ? p.program?.name : group === "bu" ? p.businessUnit : p.portfolio?.name) ?? "Unassigned";
+  const keyOf = (p: (typeof projects)[number]) => (group === "program" ? p.program?.name : group === "bu" ? p.businessUnit : p.portfolio?.name) ?? tr("Unassigned");
   const groups = [...new Set(dated.map(keyOf))].sort();
   const q = (o: SP) => "?" + new URLSearchParams(Object.entries({ ...sp, ...o }).filter(([, v]) => v) as [string, string][]).toString();
 

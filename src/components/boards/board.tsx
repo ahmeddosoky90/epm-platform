@@ -39,7 +39,7 @@ export function BoardView({ boardId, meId, canManage, canCreate, statuses }: { b
     if (col.statusIds.includes(issue.statusId)) return;
     // optimistic
     const prev = d; setD({ ...d, issues: d.issues.map((i) => i.key === issue.key ? { ...i, statusId: col.statusIds[0], status: { ...i.status, name: "…" } } : i) });
-    try { await apiFetch(`/api/boards/${boardId}/move`, { method: "POST", json: { issueKey: issue.key, columnId: colId } }); toast.ok(`${issue.key} → ${col.name}`); }
+    try { await apiFetch(`/api/boards/${boardId}/move`, { method: "POST", json: { issueKey: issue.key, columnId: colId } }); toast.ok(`${issue.key} → ${tr(col.name)}`); }
     catch (x) { setD(prev); toast.err(x); }
     load();
   };
@@ -57,12 +57,12 @@ export function BoardView({ boardId, meId, canManage, canCreate, statuses }: { b
         {canManage && <button className="btn-secondary btn-sm" onClick={() => setConfig(true)}><Settings2 className="h-4 w-4" />{tr("Configure")}</button>}
         {canCreate && <ProjectCreateButton projectId={d.board.projectId} onCreated={load} />}
       </div>
-      {d.hidden.length > 0 && <div role="alert" className="card p-3 mb-4 text-sm border-[#ff9f0a]/50 bg-[#ff9f0a]/10">{tr("Some issues are not on this board, because no column shows their status: ")}{d.hidden.map((h) => `${h.name} (${h.count})`).join(", ")}. {canManage ? <button className="text-accent" onClick={() => setConfig(true)}>{tr("Add them to a column")}</button> : "Ask a board manager to add them to a column."}</div>}
+      {d.hidden.length > 0 && <div role="alert" className="card p-3 mb-4 text-sm border-[#ff9f0a]/50 bg-[#ff9f0a]/10">{tr("Some issues are not on this board, because no column shows their status: ")}{d.hidden.map((h) => `${tr(h.name)} (${h.count})`).join(", ")}. {canManage ? <button className="text-accent" onClick={() => setConfig(true)}>{tr("Add them to a column")}</button> : "Ask a board manager to add them to a column."}</div>}
       <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={(e) => setDragging(d.issues.find((i) => i.key === e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
         <div className="overflow-x-auto pb-4">
           <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${d.board.columns.length}, minmax(240px, 1fr))` }}>
             {d.board.columns.map((c) => { const n = filtered.filter((i) => c.statusIds.includes(i.statusId)).length; const over = c.wipLimit != null && n > c.wipLimit;
-              return <div key={c.id} className={clsx("rounded-xl px-3 py-2 text-xs font-semibold uppercase tracking-wide flex justify-between", over ? "bg-[#ff3b30]/15 text-[#ff3b30]" : "bg-black/[0.04] text-ink-2")}><span>{c.name}</span><span>{n}{c.wipLimit != null && ` / ${c.wipLimit}`}{over && tr(" · WIP exceeded")}</span></div>; })}
+              return <div key={c.id} className={clsx("rounded-xl px-3 py-2 text-xs font-semibold uppercase tracking-wide flex justify-between", over ? "bg-[#ff3b30]/15 text-[#ff3b30]" : "bg-black/[0.04] text-ink-2")}><span>{tr(c.name)}</span><span>{n}{c.wipLimit != null && ` / ${c.wipLimit}`}{over && tr(" · WIP exceeded")}</span></div>; })}
           </div>
           {lanes.map((lane) => (
             <div key={lane.key}>
@@ -121,7 +121,7 @@ function BoardConfig({ open, onClose, data, statuses, onSaved }: { open: boolean
         <input className="input !w-40" value={c.name} onChange={(e) => setCols(cols.map((x, j) => j === idx ? { ...x, name: e.target.value } : x))} aria-label={tr("Column name")} />
         <input className="input !w-24" type="number" min={1} placeholder={tr("WIP")} value={c.wipLimit ?? ""} onChange={(e) => setCols(cols.map((x, j) => j === idx ? { ...x, wipLimit: e.target.value ? Number(e.target.value) : null } : x))} aria-label={tr("WIP limit")} />
         <div className="flex flex-wrap gap-1 flex-1">{statuses.map((s) => { const on = c.statusIds.includes(s.id); const elsewhere = !on && mapped.has(s.id);
-          return <button key={s.id} disabled={elsewhere} className={clsx("chip h-6 px-2", on ? "bg-accent text-white" : elsewhere ? "bg-black/5 text-ink-3 line-through" : "bg-black/5 text-ink-2")} onClick={() => setCols(cols.map((x, j) => j === idx ? { ...x, statusIds: on ? x.statusIds.filter((y) => y !== s.id) : [...x.statusIds, s.id] } : x))}>{s.name}</button>; })}</div>
+          return <button key={s.id} disabled={elsewhere} className={clsx("chip h-6 px-2", on ? "bg-accent text-white" : elsewhere ? "bg-black/5 text-ink-3 line-through" : "bg-black/5 text-ink-2")} onClick={() => setCols(cols.map((x, j) => j === idx ? { ...x, statusIds: on ? x.statusIds.filter((y) => y !== s.id) : [...x.statusIds, s.id] } : x))}>{tr(s.name)}</button>; })}</div>
         <button className="btn-ghost btn-sm" disabled={idx === 0} onClick={() => { const n = [...cols]; [n[idx - 1], n[idx]] = [n[idx], n[idx - 1]]; setCols(n); }} aria-label={tr("Move left")}>←</button>
         <button className="btn-ghost btn-sm text-[#ff3b30]" onClick={() => setCols(cols.filter((_, j) => j !== idx))} aria-label={tr("Remove column")}>✕</button>
       </div>)}</div>

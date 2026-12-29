@@ -47,8 +47,8 @@ export function Backlog({ data, canManage, canEdit }: { data: any; canManage: bo
   return (
     <div>
       <div className="flex gap-2 mb-4 flex-wrap items-center">
-        <input className="input !h-8 !w-56" placeholder={tr("Search backlog")} value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="input !h-8 !w-64" value={epic} onChange={(e) => setEpic(e.target.value)}><option value="">{tr("All epics")}</option>{data.epics.map((e: any) => <option key={e.id} value={e.key}>{e.key} · {e.summary}</option>)}</select>
+        <input className="input !h-8 !w-56" placeholder={tr("Search backlog")} aria-label={tr("Search backlog")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <select aria-label={tr("Epic")} className="input !h-8 !w-64" value={epic} onChange={(e) => setEpic(e.target.value)}><option value="">{tr("All epics")}</option>{data.epics.map((e: any) => <option key={e.id} value={e.key}>{e.key} · {e.summary}</option>)}</select>
         <span className="flex-1" />
         {canManage && <button className="btn-secondary btn-sm" onClick={() => setModal({ kind: "new" })}><Plus className="h-4 w-4" />{tr("Create sprint")}</button>}
         {canEdit && <ProjectCreateButton projectId={data.project.id} onCreated={() => router.refresh()} />}
@@ -63,7 +63,7 @@ export function Backlog({ data, canManage, canEdit }: { data: any; canManage: bo
                 <div className="flex items-center gap-3 px-4 py-3 border-b border-line flex-wrap">
                   <div className="flex-1 min-w-0"><div className="font-semibold text-sm flex items-center gap-2">{s ? s.name : tr("Backlog")}{s && <Chip color={s.state === "ACTIVE" ? "#34c759" : "#8e8e93"}>{tr(s.state)}</Chip>}</div>
                     {s && <div className="text-xs muted">{s.goal ?? tr("No goal set")}{s.startDate && ` · ${s.startDate.slice(0, 10)} → ${s.endDate?.slice(0, 10)}`}</div>}</div>
-                  <span className="text-xs muted">{tr("{0} issues · {1} pts", list.length, total)}{cap != null && <> / capacity {cap}{total > cap && <span className="text-[#ff3b30]">{tr(" · over capacity")}</span>}</>}</span>
+                  <span className="text-xs muted">{tr("{0} issues · {1} pts", list.length, total)}{cap != null && <>{tr(" / capacity {0}", cap)}{total > cap && <span className="text-[#ff3b30]">{tr(" · over capacity")}</span>}</>}</span>
                   {canManage && s?.state === "FUTURE" && <button className="btn-primary btn-sm" disabled={!!data.sprints.find((x: any) => x.state === "ACTIVE")} title={data.sprints.find((x: any) => x.state === "ACTIVE") ? tr("Complete the active sprint first") : ""} onClick={() => setModal({ kind: "start", sprint: s })}><Play className="h-3.5 w-3.5" />{tr("Start sprint")}</button>}
                   {canManage && s?.state === "ACTIVE" && <button className="btn-primary btn-sm" onClick={() => setModal({ kind: "complete", sprint: s })}><CheckCircle2 className="h-3.5 w-3.5" />{tr("Complete sprint")}</button>}
                 </div>

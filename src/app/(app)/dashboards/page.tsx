@@ -73,7 +73,7 @@ async function Pmo() {
       <Card title={tr("Projects by lifecycle stage")}><Bars data={stageCounts} horizontal height={220} bars={[{ key: "value", label: tr("Projects"), color: "#5856d6" }]} /></Card>
       <Card title={tr("Change requests")}><Donut data={crs.map((c) => ({ name: c.status, value: c._count }))} height={170} /></Card>
     </div>
-    <Card title={tr("Governance exceptions")} pad={false}><table className="table"><thead><tr><th>{tr("Project")}</th><th>{tr("Type")}</th><th>{tr("Detail")}</th><th>{tr("Severity")}</th></tr></thead><tbody>{gov.exceptions.map((e, i) => <tr key={i}><td><Link className="text-accent" href={`/projects/${e.projectKey}/governance`}>{e.projectKey}</Link></td><td className="text-sm">{tr(e.kind)}</td><td className="text-xs">{e.detail}</td><td><Chip color={e.severity === "high" ? "#ff3b30" : "#ff9f0a"}>{tr(e.severity)}</Chip></td></tr>)}</tbody></table></Card>
+    <Card title={tr("Governance exceptions")} pad={false}><table className="table"><thead><tr><th>{tr("Project")}</th><th>{tr("Type")}</th><th>{tr("Detail")}</th><th>{tr("Severity")}</th></tr></thead><tbody>{gov.exceptions.map((e, i) => <tr key={i}><td><Link className="text-accent" href={`/projects/${e.projectKey}/governance`}>{e.projectKey}</Link></td><td className="text-sm">{tr(e.kind)}</td><td className="text-xs">{tr.msg(e.detail)}</td><td><Chip color={e.severity === "high" ? "#ff3b30" : "#ff9f0a"}>{tr(e.severity)}</Chip></td></tr>)}</tbody></table></Card>
   </>);
 }
 

@@ -27,7 +27,7 @@ export default async function PortfolioDetail({ params }: { params: Promise<{ id
     prisma.strategicObjective.findMany({ where: { workspaceId: ctx.workspaceId }, include: { projects: { where: { projectId: { in: ids } }, include: { project: { select: { progress: true } } } } } }),
     prisma.scenario.findMany({ where: { portfolioId: pf.id }, orderBy: { createdAt: "desc" } }),
   ]);
-  const crit = criteria.map((c) => ({ id: c.id, name: c.name, weight: Number(c.weight) }));
+  const crit = criteria.map((c) => ({ id: c.id, name: tr(c.name), weight: Number(c.weight) }));
   const ranked = rankProjects(s.projects.filter((p) => p.status !== "COMPLETED" && p.status !== "CANCELLED").map((p) => ({ id: p.id, key: p.key, name: p.name, health: p.health, status: p.status, approved: Number(p.fin.approved),
     scores: Object.fromEntries(scores.filter((x) => x.projectId === p.id).map((x) => [x.criterionId, x.score])), score: weightedScore(crit, Object.fromEntries(scores.filter((x) => x.projectId === p.id).map((x) => [x.criterionId, x.score]))),
     override: p.priorityOverride, reason: p.priorityOverrideReason })));

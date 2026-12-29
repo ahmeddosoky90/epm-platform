@@ -18,7 +18,7 @@ export default async function Home() {
   const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: ctx.workspace.timezone }).format(new Date()));
   return (
     <>
-      <PageHeader title={tr("Good {0}, {1}", hour < 12 ? tr("morning") : hour < 18 ? tr("afternoon") : tr("evening"), ctx.user.name.split(" ")[0])} subtitle={`${ctx.roleName} · ${ctx.workspace.name}`} />
+      <PageHeader title={tr("Good {0}, {1}", hour < 12 ? tr("morning") : hour < 18 ? tr("afternoon") : tr("evening"), ctx.user.name.split(" ")[0])} subtitle={`${tr(ctx.roleName)} · ${ctx.workspace.name}`} />
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
         <Stat label={tr("Open tickets")} value={stats.totalOpen} sub={tr("{0} unassigned", stats.unassigned)} />
         <Stat label={tr("Open bugs")} value={stats.openBugs} tone="#ff9f0a" />

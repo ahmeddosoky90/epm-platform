@@ -29,10 +29,10 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     <>
       <PageHeader title={tr("Projects")} subtitle={tr("{0} {1} projects you can access", total, sp.archived ? tr("archived") : tr("active and proposed"))} actions={can(ctx, "project:create") && <NewProjectButton />} />
       <form className="flex flex-wrap gap-2 mb-4" action="/projects">
-        <input name="q" defaultValue={sp.q} placeholder={tr("Filter by name or key")} className="input !w-60" />
-        <select name="status" defaultValue={sp.status ?? ""} className="input !w-40"><option value="">{tr("All statuses")}</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select name="portfolio" defaultValue={sp.portfolio ?? ""} className="input !w-60"><option value="">{tr("All portfolios")}</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <select name="pm" defaultValue={sp.pm ?? ""} className="input !w-48"><option value="">{tr("All managers")}</option>{pms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <input name="q" aria-label={tr("Filter by name or key")} defaultValue={sp.q} placeholder={tr("Filter by name or key")} className="input !w-60" />
+        <select name="status" aria-label={tr("Status")} defaultValue={sp.status ?? ""} className="input !w-40"><option value="">{tr("All statuses")}</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}</select>
+        <select name="portfolio" aria-label={tr("Portfolio")} defaultValue={sp.portfolio ?? ""} className="input !w-60"><option value="">{tr("All portfolios")}</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <select name="pm" aria-label={tr("Project manager")} defaultValue={sp.pm ?? ""} className="input !w-48"><option value="">{tr("All managers")}</option>{pms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <button className="btn-secondary">{tr("Apply")}</button>
         <Link href={sp.archived ? "/projects" : "/projects?archived=1"} className="btn-ghost">{sp.archived ? tr("Show active") : tr("Show archived")}</Link>
       </form>

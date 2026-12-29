@@ -29,6 +29,10 @@
 
 html, body { background: var(--bg); color: var(--ink-1); }
 body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiased; letter-spacing: -0.01em; }
+@layer base {
+  /* Grid cells may shrink below their content, so wide tables scroll inside their card instead of widening the page */
+  :where(main .grid) > * { min-width: 0; }
+}
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
 @layer components {

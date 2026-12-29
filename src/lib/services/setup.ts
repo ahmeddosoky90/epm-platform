@@ -64,7 +64,7 @@ export async function deleteWorkflow(ctx: Ctx, id: string) {
   const wf = await prisma.workflow.findFirst({ where: { id, workspaceId: ctx.workspaceId }, include: { _count: { select: { projects: true } } } });
   if (!wf) throw notFound("Workflow");
   if (wf.isDefault) throw badRequest("This is the default workflow for new projects. Make another one the default first.");
-  if (wf._count.projects) throw badRequest(`${wf._count.projects} project(s) use this workflow. Assign them another one first.`);
+  if (wf._count.projects) throw badRequest(`Projects that use this workflow: ${wf._count.projects}. Assign them another one first.`);
   if (await prisma.issue.count({ where: { status: { workflowId: id } } })) throw badRequest("Some issues still have a status from this workflow");
   await prisma.workflow.delete({ where: { id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "workflow.deleted", entityType: "Workflow", entityId: id, before: { name: wf.name }, ip: ctx.ip });
@@ -169,7 +169,7 @@ export async function updateVersion(ctx: Ctx, id: string, b: z.infer<typeof vers
 export async function deleteVersion(ctx: Ctx, id: string) {
   const v = await loadVersion(ctx, id);
   const n = await prisma.issue.count({ where: { fixVersionId: id } });
-  if (n) throw badRequest(`${n} issue(s) are planned for this version. Move them to another version first.`);
+  if (n) throw badRequest(`Issues planned for this version: ${n}. Move them to another version first.`);
   await prisma.version.delete({ where: { id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "version.deleted", entityType: "Project", entityId: v.projectId, before: { name: v.name }, ip: ctx.ip });
 }
