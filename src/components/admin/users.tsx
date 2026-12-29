@@ -34,17 +34,17 @@ export function UsersAdmin({ members, roles, departments, me }: { members: M[]; 
           </div></td>
         </tr>); })}</tbody></table></div>
     <Modal open={open} onClose={() => setOpen(false)} title="Add user">
-      <form className="grid grid-cols-2 gap-3" onSubmit={async (e) => {
+      <form className="grid sm:grid-cols-2 gap-3" onSubmit={async (e) => {
         e.preventDefault();
         try { const r = await apiFetch<{ invite: Invite }>("/api/admin/users", { method: "POST", json: { email: f.email, name: f.name, jobTitle: f.jobTitle || undefined, roleId: f.roleId, departmentId: f.departmentId || null } }); toast.ok("User added"); setOpen(false); setF({}); showInvite(r.invite); router.refresh(); } catch (x) { toast.err(x); }
       }}>
-        <div className="col-span-2"><label className="label">Email *</label><input className="input" type="email" required value={f.email ?? ""} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-        <div className="col-span-2"><label className="label">Full name *</label><input className="input" required minLength={2} value={f.name ?? ""} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-        <div><label className="label">Role *</label><select className="input" required value={f.roleId ?? ""} onChange={(e) => setF({ ...f, roleId: e.target.value })}><option value="">Choose…</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
-        <div><label className="label">Department</label><select className="input" value={f.departmentId ?? ""} onChange={(e) => setF({ ...f, departmentId: e.target.value })}><option value="">—</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
-        <div className="col-span-2"><label className="label">Job title</label><input className="input" value={f.jobTitle ?? ""} onChange={(e) => setF({ ...f, jobTitle: e.target.value })} /></div>
-        <p className="col-span-2 text-xs muted">The person sets their own password from a one-time link. It is emailed when outgoing email is configured; otherwise you will see the link to pass on securely.</p>
-        <div className="col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary">Add user</button></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Email *</span><input className="input" type="email" required value={f.email ?? ""} onChange={(e) => setF({ ...f, email: e.target.value })} /></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Full name *</span><input className="input" required minLength={2} value={f.name ?? ""} onChange={(e) => setF({ ...f, name: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Role *</span><select className="input" required value={f.roleId ?? ""} onChange={(e) => setF({ ...f, roleId: e.target.value })}><option value="">Choose…</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>
+        <div><label className="block"><span className="label">Department</span><select className="input" value={f.departmentId ?? ""} onChange={(e) => setF({ ...f, departmentId: e.target.value })}><option value="">—</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Job title</span><input className="input" value={f.jobTitle ?? ""} onChange={(e) => setF({ ...f, jobTitle: e.target.value })} /></label></div>
+        <p className="sm:col-span-2 text-xs muted">The person sets their own password from a one-time link. It is emailed when outgoing email is configured; otherwise you will see the link to pass on securely.</p>
+        <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary">Add user</button></div>
       </form>
     </Modal>
     <Modal open={!!link} onClose={() => setLink(null)} title="One-time password link">

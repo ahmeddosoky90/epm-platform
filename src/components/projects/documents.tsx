@@ -26,7 +26,7 @@ export function DocumentLibrary({ projectKey, docs, gates, users, categories, ca
       {canUpload && <button className="btn-primary" onClick={() => setUpload({})}><Upload className="h-4 w-4" />Upload document</button>}
     </div>
     {!shown.length ? <div className="card p-10 text-center"><div className="font-medium">No documents yet</div><div className="text-sm muted mt-1">Upload the business case, charter, plans and other controlled documents. Each upload is versioned and every download is audited.</div></div> : (
-      <div className="card overflow-hidden"><table className="table">
+      <div className="card overflow-x-auto"><table className="table">
         <thead><tr><th>Document</th><th>Category</th><th>Status</th><th>Version</th><th>Evidence for gate</th><th>Updated</th><th /></tr></thead>
         <tbody>{shown.map((d) => { const v = d.versions[0]; return (
           <tr key={d.id}>
@@ -67,12 +67,12 @@ function UploadModal({ open, target, onClose, projectKey, gates, categories, max
         try { await apiFetch(`/api/projects/${projectKey}/documents`, { method: "POST", body: fd }); toast.ok("Uploaded"); setFile(null); setF({ category: categories[0] }); onDone(); } catch (x) { toast.err(x); } finally { setBusy(false); }
       }}>
         {!target?.documentId && <>
-          <div><label className="label">Title *</label><input className="input" required minLength={2} value={f.title ?? ""} onChange={(e) => setF({ ...f, title: e.target.value })} /></div>
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className="label">Category *</label><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{categories.map((c) => <option key={c}>{c}</option>)}</select></div>
-            <div><label className="label">Evidence for gate</label><select className="input" value={f.gateStageId ?? ""} onChange={(e) => setF({ ...f, gateStageId: e.target.value })}><option value="">—</option>{gates.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
+          <div><label className="block"><span className="label">Title *</span><input className="input" required minLength={2} value={f.title ?? ""} onChange={(e) => setF({ ...f, title: e.target.value })} /></label></div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div><label className="block"><span className="label">Category *</span><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{categories.map((c) => <option key={c}>{c}</option>)}</select></label></div>
+            <div><label className="block"><span className="label">Evidence for gate</span><select className="input" value={f.gateStageId ?? ""} onChange={(e) => setF({ ...f, gateStageId: e.target.value })}><option value="">—</option>{gates.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label></div>
           </div>
-          <div><label className="label">Related issue key</label><input className="input" placeholder={`${projectKey}-12`} value={f.issueKey ?? ""} onChange={(e) => setF({ ...f, issueKey: e.target.value.toUpperCase() })} /></div>
+          <div><label className="block"><span className="label">Related issue key</span><input className="input" placeholder={`${projectKey}-12`} value={f.issueKey ?? ""} onChange={(e) => setF({ ...f, issueKey: e.target.value.toUpperCase() })} /></label></div>
         </>}
         {target?.documentId && <p className="text-sm muted">An approved document returns to draft when a new version is uploaded, so it is reviewed again.</p>}
         <input type="file" className="input" required onChange={(e) => { const x = e.target.files?.[0] ?? null; const big = x && tooLarge(x, maxMb); if (big) { toast.err(big); e.target.value = ""; setFile(null); } else setFile(x); }} aria-label="File" />
@@ -103,18 +103,18 @@ export function Traceability({ projectKey, reqs, canEdit, objectives }: { projec
           <td>{canEdit && <button className="btn-ghost btn-sm !px-1.5" aria-label={`Edit ${r.code}`} onClick={() => setEdit(r)}><Pencil className="h-3.5 w-3.5" /></button>}</td>
         </tr>)}</tbody></table></div>)}
     <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? `Edit ${edit.code}` : "New requirement"}>
-      {edit && <form className="grid grid-cols-2 gap-3" onSubmit={async (e) => {
+      {edit && <form className="grid sm:grid-cols-2 gap-3" onSubmit={async (e) => {
         e.preventDefault();
         const json = { code: edit.code, title: edit.title, description: edit.description ?? undefined, objectiveCode: edit.objectiveCode || null, issueKeys: edit.issueKeys ?? [], testRef: edit.testRef || null, status: edit.status };
         try { await apiFetch(`/api/projects/${projectKey}/requirements${edit.id ? `?id=${edit.id}` : ""}`, { method: edit.id ? "PATCH" : "POST", json }); toast.ok("Saved"); setEdit(null); router.refresh(); } catch (x) { toast.err(x); }
       }}>
-        <div><label className="label">Code *</label><input className="input" required value={edit.code ?? ""} onChange={(e) => setEdit({ ...edit, code: e.target.value.toUpperCase() })} placeholder="REQ-01" /></div>
-        <div><label className="label">Status</label><select className="input" value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })}>{["DRAFT", "APPROVED", "IMPLEMENTED", "VERIFIED", "REJECTED"].map((s) => <option key={s}>{s}</option>)}</select></div>
-        <div className="col-span-2"><label className="label">Title *</label><input className="input" required value={edit.title ?? ""} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></div>
-        <div><label className="label">Objective</label><select className="input" value={edit.objectiveCode ?? ""} onChange={(e) => setEdit({ ...edit, objectiveCode: e.target.value })}><option value="">—</option>{objectives.map((o) => <option key={o}>{o}</option>)}</select></div>
-        <div><label className="label">Test reference</label><input className="input" value={edit.testRef ?? ""} onChange={(e) => setEdit({ ...edit, testRef: e.target.value })} /></div>
-        <div className="col-span-2"><label className="label">Linked issue keys (comma separated)</label><input className="input" value={(edit.issueKeys ?? []).join(", ")} onChange={(e) => setEdit({ ...edit, issueKeys: e.target.value.toUpperCase().split(",").map((s) => s.trim()).filter(Boolean) })} placeholder={`${projectKey}-1, ${projectKey}-2`} /></div>
-        <div className="col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary">Save</button></div>
+        <div><label className="block"><span className="label">Code *</span><input className="input" required value={edit.code ?? ""} onChange={(e) => setEdit({ ...edit, code: e.target.value.toUpperCase() })} placeholder="REQ-01" /></label></div>
+        <div><label className="block"><span className="label">Status</span><select className="input" value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })}>{["DRAFT", "APPROVED", "IMPLEMENTED", "VERIFIED", "REJECTED"].map((s) => <option key={s}>{s}</option>)}</select></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Title *</span><input className="input" required value={edit.title ?? ""} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Objective</span><select className="input" value={edit.objectiveCode ?? ""} onChange={(e) => setEdit({ ...edit, objectiveCode: e.target.value })}><option value="">—</option>{objectives.map((o) => <option key={o}>{o}</option>)}</select></label></div>
+        <div><label className="block"><span className="label">Test reference</span><input className="input" value={edit.testRef ?? ""} onChange={(e) => setEdit({ ...edit, testRef: e.target.value })} /></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Linked issue keys (comma separated)</span><input className="input" value={(edit.issueKeys ?? []).join(", ")} onChange={(e) => setEdit({ ...edit, issueKeys: e.target.value.toUpperCase().split(",").map((s) => s.trim()).filter(Boolean) })} placeholder={`${projectKey}-1, ${projectKey}-2`} /></label></div>
+        <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary">Save</button></div>
       </form>}
     </Modal>
   </>);

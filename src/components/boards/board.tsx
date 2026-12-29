@@ -112,7 +112,7 @@ function BoardConfig({ open, onClose, data, statuses, onSaved }: { open: boolean
   const mapped = new Set(cols.flatMap((c) => c.statusIds));
   return <Modal open={open} onClose={onClose} title="Configure board" wide>
     <div className="space-y-4">
-      <div><label className="label">Swimlanes</label><select className="input !w-60" value={lane} onChange={(e) => setLane(e.target.value)}><option value="NONE">None</option><option value="ASSIGNEE">By assignee</option><option value="EPIC">By epic</option><option value="PRIORITY">By priority</option></select></div>
+      <div><label className="block"><span className="label">Swimlanes</span><select className="input !w-60" value={lane} onChange={(e) => setLane(e.target.value)}><option value="NONE">None</option><option value="ASSIGNEE">By assignee</option><option value="EPIC">By epic</option><option value="PRIORITY">By priority</option></select></label></div>
       <div className="space-y-2">{cols.map((c, idx) => <div key={idx} className="card p-3 flex gap-3 items-start">
         <input className="input !w-40" value={c.name} onChange={(e) => setCols(cols.map((x, j) => j === idx ? { ...x, name: e.target.value } : x))} aria-label="Column name" />
         <input className="input !w-24" type="number" min={1} placeholder="WIP" value={c.wipLimit ?? ""} onChange={(e) => setCols(cols.map((x, j) => j === idx ? { ...x, wipLimit: e.target.value ? Number(e.target.value) : null } : x))} aria-label="WIP limit" />

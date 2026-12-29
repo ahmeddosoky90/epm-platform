@@ -13,10 +13,10 @@ export function ProfileForm({ user }: { user: { name: string; jobTitle: string |
   const toast = useToast(); const router = useRouter();
   return (
     <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); try { await apiFetch("/api/me", { method: "PATCH", json: { ...f, jobTitle: f.jobTitle || null } }); document.cookie = `epm_lang=${f.locale}; path=/; max-age=31536000; samesite=lax`; toast.ok("Profile saved"); router.refresh(); } catch (x) { toast.err(x); } }}>
-      <div><label className="label">Email</label><input className="input" value={user.email} disabled /></div>
-      <div><label className="label">Name</label><input className="input" required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-      <div><label className="label">Job title</label><input className="input" value={f.jobTitle} onChange={(e) => setF({ ...f, jobTitle: e.target.value })} /></div>
-      <div><label className="label">Language</label><select className="input" value={f.locale} onChange={(e) => setF({ ...f, locale: e.target.value })}><option value="en">English</option><option value="ar">العربية (right-to-left)</option></select></div>
+      <div><label className="block"><span className="label">Email</span><input className="input" value={user.email} disabled /></label></div>
+      <div><label className="block"><span className="label">Name</span><input className="input" required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label></div>
+      <div><label className="block"><span className="label">Job title</span><input className="input" value={f.jobTitle} onChange={(e) => setF({ ...f, jobTitle: e.target.value })} /></label></div>
+      <div><label className="block"><span className="label">Language</span><select className="input" value={f.locale} onChange={(e) => setF({ ...f, locale: e.target.value })}><option value="en">English</option><option value="ar">العربية (right-to-left)</option></select></label></div>
       <button className="btn-primary">Save</button>
     </form>
   );
@@ -31,9 +31,9 @@ export function PasswordForm() {
       if (f.next !== f.confirm) { toast.err(new Error("The new passwords do not match")); return; }
       try { await apiFetch("/api/auth/password", { method: "PUT", json: { current: f.current, next: f.next } }); toast.ok("Password changed. Other sessions were signed out."); setF({ current: "", next: "", confirm: "" }); } catch (x) { toast.err(x); }
     }}>
-      <div><label className="label">Current password</label><input className="input" type="password" autoComplete="current-password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></div>
-      <div><label className="label">New password</label><input className="input" type="password" autoComplete="new-password" required minLength={10} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></div>
-      <div><label className="label">Confirm new password</label><input className="input" type="password" autoComplete="new-password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></div>
+      <div><label className="block"><span className="label">Current password</span><input className="input" type="password" autoComplete="current-password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></label></div>
+      <div><label className="block"><span className="label">New password</span><input className="input" type="password" autoComplete="new-password" required minLength={10} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></label></div>
+      <div><label className="block"><span className="label">Confirm new password</span><input className="input" type="password" autoComplete="new-password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></label></div>
       <p className="text-xs muted">At least 10 characters with upper and lower case letters, a digit and a symbol.</p>
       <button className="btn-primary">Change password</button>
     </form>
@@ -59,7 +59,7 @@ export function MfaPanel({ enabled }: { enabled: boolean }) {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={setup.qr} alt="QR code to scan with your authenticator app" width={180} height={180} className="rounded-lg bg-white p-1" />
         <p className="text-xs muted">Or enter this key manually: <code className="select-all">{setup.secret}</code></p>
-        <div><label className="label">6-digit code</label><input className="input !w-40 tracking-widest" inputMode="numeric" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></div>
+        <div><label className="block"><span className="label">6-digit code</span><input className="input !w-40 tracking-widest" inputMode="numeric" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label></div>
         <button className="btn-primary">Verify and turn on</button>
       </form>)}
   </div>);

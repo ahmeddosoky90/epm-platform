@@ -36,18 +36,18 @@ export function ChangeList({ data, canCreate, canManage, canApprove }: { data: a
         </div>
       </div>; })}</div>}
     <Modal open={open} onClose={() => setOpen(false)} title="Raise change request" wide>
-      <form className="grid grid-cols-2 gap-3" onSubmit={async (e) => { e.preventDefault(); try { await apiFetch(`/api/projects/${data.project.id}/changes`, { method: "POST", json: { ...f, scheduleImpactDays: Number(f.scheduleImpactDays || 0), financialImpact: f.financialImpact || "0" } }); toast.ok("Change request submitted"); setOpen(false); router.refresh(); } catch (x) { toast.err(x); } }}>
-        <div className="col-span-2"><label className="label">Title *</label><input className="input" required minLength={3} value={f.title ?? ""} onChange={(e) => setF({ ...f, title: e.target.value })} /></div>
-        <div className="col-span-2"><label className="label">Description</label><textarea className="input" rows={3} value={f.description ?? ""} onChange={(e) => setF({ ...f, description: e.target.value })} /></div>
-        <div><label className="label">Category</label><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{["Scope", "Schedule", "Budget", "Resource", "Quality", "Other"].map((x) => <option key={x}>{x}</option>)}</select></div>
-        <div><label className="label">Business justification</label><input className="input" value={f.justification ?? ""} onChange={(e) => setF({ ...f, justification: e.target.value })} /></div>
-        <div><label className="label">Schedule impact (days)</label><input type="number" className="input" value={f.scheduleImpactDays} onChange={(e) => setF({ ...f, scheduleImpactDays: e.target.value })} /></div>
-        <div><label className="label">Financial impact ({data.project.currency})</label><input className="input" pattern="-?\d+(\.\d{1,2})?" value={f.financialImpact} onChange={(e) => setF({ ...f, financialImpact: e.target.value })} /></div>
-        <div><label className="label">Scope impact</label><input className="input" value={f.scopeImpact ?? ""} onChange={(e) => setF({ ...f, scopeImpact: e.target.value })} /></div>
-        <div><label className="label">Resource impact</label><input className="input" value={f.resourceImpact ?? ""} onChange={(e) => setF({ ...f, resourceImpact: e.target.value })} /></div>
-        <div className="col-span-2"><label className="label">Risk impact</label><input className="input" value={f.riskImpact ?? ""} onChange={(e) => setF({ ...f, riskImpact: e.target.value })} /></div>
-        <p className="col-span-2 text-xs muted">Approval chain is set automatically: project manager, then finance if there is a cost, then Head of PMO for changes over 500,000 or more than 14 days.</p>
-        <div className="col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary">Submit</button></div>
+      <form className="grid sm:grid-cols-2 gap-3" onSubmit={async (e) => { e.preventDefault(); try { await apiFetch(`/api/projects/${data.project.id}/changes`, { method: "POST", json: { ...f, scheduleImpactDays: Number(f.scheduleImpactDays || 0), financialImpact: f.financialImpact || "0" } }); toast.ok("Change request submitted"); setOpen(false); router.refresh(); } catch (x) { toast.err(x); } }}>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Title *</span><input className="input" required minLength={3} value={f.title ?? ""} onChange={(e) => setF({ ...f, title: e.target.value })} /></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Description</span><textarea className="input" rows={3} value={f.description ?? ""} onChange={(e) => setF({ ...f, description: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Category</span><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{["Scope", "Schedule", "Budget", "Resource", "Quality", "Other"].map((x) => <option key={x}>{x}</option>)}</select></label></div>
+        <div><label className="block"><span className="label">Business justification</span><input className="input" value={f.justification ?? ""} onChange={(e) => setF({ ...f, justification: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Schedule impact (days)</span><input type="number" className="input" value={f.scheduleImpactDays} onChange={(e) => setF({ ...f, scheduleImpactDays: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Financial impact ({data.project.currency})</span><input className="input" pattern="-?\d+(\.\d{1,2})?" value={f.financialImpact} onChange={(e) => setF({ ...f, financialImpact: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Scope impact</span><input className="input" value={f.scopeImpact ?? ""} onChange={(e) => setF({ ...f, scopeImpact: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Resource impact</span><input className="input" value={f.resourceImpact ?? ""} onChange={(e) => setF({ ...f, resourceImpact: e.target.value })} /></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Risk impact</span><input className="input" value={f.riskImpact ?? ""} onChange={(e) => setF({ ...f, riskImpact: e.target.value })} /></label></div>
+        <p className="sm:col-span-2 text-xs muted">Approval chain is set automatically: project manager, then finance if there is a cost, then Head of PMO for changes over 500,000 or more than 14 days.</p>
+        <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary">Submit</button></div>
       </form>
     </Modal>
   </div>);

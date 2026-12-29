@@ -24,19 +24,19 @@ export function Mailbox({ status, projects, types, canCreate }: { status: Status
 
   const settingsForm = form && (
     <Modal open onClose={() => setForm(null)} title={status.connected ? "Mailbox settings" : "Connect your mailbox"}>
-      <form className="grid grid-cols-2 gap-3" onSubmit={async (e) => {
+      <form className="grid sm:grid-cols-2 gap-3" onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
         try { await apiFetch("/api/integrations/mail", { method: "PUT", json: { host: form.host, port: Number(form.port), secure: !!form.secure, user: form.user, password: form.password || undefined, allowSelfSigned: !!form.allowSelfSigned } }); toast.ok("Mailbox connected"); setForm(null); router.refresh(); }
         catch (x) { toast.err(x); } finally { setBusy(false); }
       }}>
-        <p className="col-span-2 text-sm muted">Uses IMAP. Exchange/Outlook needs IMAP enabled for your mailbox; Gmail needs an app password. Your password is encrypted on the server and never shown again.</p>
-        <div className="col-span-2"><label className="label">IMAP server *</label><input className="input font-mono" required placeholder="outlook.office365.com" value={form.host ?? ""} onChange={(e) => setForm({ ...form, host: e.target.value })} /></div>
-        <div><label className="label">Port</label><input className="input" type="number" min={1} max={65535} required value={form.port ?? 993} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} /></div>
-        <div><label className="label">Security</label><select className="input" value={form.secure ? "tls" : "plain"} onChange={(e) => setForm({ ...form, secure: e.target.value === "tls", port: e.target.value === "tls" ? 993 : 143 })}><option value="tls">TLS (993)</option><option value="plain">STARTTLS / plain (143)</option></select></div>
-        <div className="col-span-2"><label className="label">Username *</label><input className="input" required autoComplete="off" placeholder="name@company.com" value={form.user ?? ""} onChange={(e) => setForm({ ...form, user: e.target.value })} /></div>
-        <div className="col-span-2"><label className="label">Password{status.connected ? " (leave empty to keep the stored one)" : " *"}</label><input className="input" type="password" required={!status.connected} autoComplete="new-password" value={form.password ?? ""} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
-        <label className="col-span-2 text-sm flex items-center gap-2"><input type="checkbox" checked={!!form.allowSelfSigned} onChange={(e) => setForm({ ...form, allowSelfSigned: e.target.checked })} />Accept a self-signed certificate (internal servers only)</label>
-        <div className="col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setForm(null)}>Cancel</button><button className="btn-primary" disabled={busy}>{busy ? "Checking sign-in…" : "Save and test"}</button></div>
+        <p className="sm:col-span-2 text-sm muted">Uses IMAP. Exchange/Outlook needs IMAP enabled for your mailbox; Gmail needs an app password. Your password is encrypted on the server and never shown again.</p>
+        <div className="sm:col-span-2"><label className="block"><span className="label">IMAP server *</span><input className="input font-mono" required placeholder="outlook.office365.com" value={form.host ?? ""} onChange={(e) => setForm({ ...form, host: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Port</span><input className="input" type="number" min={1} max={65535} required value={form.port ?? 993} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} /></label></div>
+        <div><label className="block"><span className="label">Security</span><select className="input" value={form.secure ? "tls" : "plain"} onChange={(e) => setForm({ ...form, secure: e.target.value === "tls", port: e.target.value === "tls" ? 993 : 143 })}><option value="tls">TLS (993)</option><option value="plain">STARTTLS / plain (143)</option></select></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Username *</span><input className="input" required autoComplete="off" placeholder="name@company.com" value={form.user ?? ""} onChange={(e) => setForm({ ...form, user: e.target.value })} /></label></div>
+        <div className="sm:col-span-2"><label className="block"><span className="label">Password{status.connected ? " (leave empty to keep the stored one)" : " *"}</span><input className="input" type="password" required={!status.connected} autoComplete="new-password" value={form.password ?? ""} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label></div>
+        <label className="sm:col-span-2 text-sm flex items-center gap-2"><input type="checkbox" checked={!!form.allowSelfSigned} onChange={(e) => setForm({ ...form, allowSelfSigned: e.target.checked })} />Accept a self-signed certificate (internal servers only)</label>
+        <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setForm(null)}>Cancel</button><button className="btn-primary" disabled={busy}>{busy ? "Checking sign-in…" : "Save and test"}</button></div>
       </form>
     </Modal>);
 
@@ -88,17 +88,17 @@ function ToIssue({ m, projects, types, onClose }: { m: Full; projects: { key: st
   const [busy, setBusy] = useState(false); const toast = useToast(); const router = useRouter();
   return (
     <Modal open onClose={onClose} title="Create issue from email">
-      <form className="grid grid-cols-2 gap-3" onSubmit={async (e) => {
+      <form className="grid sm:grid-cols-2 gap-3" onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
         try { const r = await apiFetch<{ key: string; skipped: string[] }>("/api/integrations/mail/to-issue", { method: "POST", json: { uid: m.uid, ...f } }); toast.ok(r.skipped.length ? `${r.key} created; skipped ${r.skipped.join("; ")}` : `${r.key} created`); onClose(); router.push(`/issues/${r.key}`); }
         catch (x) { toast.err(x); } finally { setBusy(false); }
       }}>
-        <div className="col-span-2 text-sm"><span className="muted">Summary:</span> {m.subject}</div>
-        <div><label className="label">Project</label><select className="input" required value={f.projectKey} onChange={(e) => setF({ ...f, projectKey: e.target.value })}>{projects.map((p) => <option key={p.key} value={p.key}>{p.key} · {p.name}</option>)}</select></div>
-        <div><label className="label">Type</label><select className="input" required value={f.typeId} onChange={(e) => setF({ ...f, typeId: e.target.value })}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
-        <div><label className="label">Priority</label><select className="input" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}>{["Blocker", "Critical", "High", "Medium", "Low"].map((p) => <option key={p}>{p}</option>)}</select></div>
+        <div className="sm:col-span-2 text-sm"><span className="muted">Summary:</span> {m.subject}</div>
+        <div><label className="block"><span className="label">Project</span><select className="input" required value={f.projectKey} onChange={(e) => setF({ ...f, projectKey: e.target.value })}>{projects.map((p) => <option key={p.key} value={p.key}>{p.key} · {p.name}</option>)}</select></label></div>
+        <div><label className="block"><span className="label">Type</span><select className="input" required value={f.typeId} onChange={(e) => setF({ ...f, typeId: e.target.value })}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
+        <div><label className="block"><span className="label">Priority</span><select className="input" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}>{["Blocker", "Critical", "High", "Medium", "Low"].map((p) => <option key={p}>{p}</option>)}</select></label></div>
         <label className="text-sm flex items-center gap-2 self-end pb-2"><input type="checkbox" checked={f.includeAttachments} disabled={!m.attachments.length} onChange={(e) => setF({ ...f, includeAttachments: e.target.checked })} />Copy {m.attachments.length} attachment{m.attachments.length === 1 ? "" : "s"}</label>
-        <div className="col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.projectKey}>Create issue</button></div>
+        <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.projectKey}>Create issue</button></div>
       </form>
     </Modal>);
 }

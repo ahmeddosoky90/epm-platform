@@ -22,6 +22,7 @@ const show = (f: Field, v: unknown) => {
 /** Generic editor for the small admin lists; all writes go through POST /api/admin/config. */
 export function ConfigTable({ entity, title, rows, fields, canUpdate = true, lockedKey, note }: { entity: string; title: string; rows: Row[]; fields: Field[]; canUpdate?: boolean; lockedKey?: string; note?: string }) {
   const [edit, setEdit] = useState<Partial<Row> | null>(null); const [del, setDel] = useState<Row | null>(null);
+  const fid = (f: Field) => `cfg-${entity}-${f.key}`;
   const toast = useToast(); const router = useRouter();
   const send = async (json: Record<string, unknown>, msg: string) => { try { await apiFetch("/api/admin/config", { method: "POST", json: { entity, ...json } }); toast.ok(msg); router.refresh(); return true; } catch (e) { toast.err(e); return false; } };
   return (
@@ -42,11 +43,11 @@ export function ConfigTable({ entity, title, rows, fields, canUpdate = true, loc
             const v = edit[f.key]; const set = (x: unknown) => setEdit({ ...edit, [f.key]: x }); const dis = !!edit.id && f.createOnly;
             return <div key={f.key}>
               {f.type === "checkbox" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} disabled={dis} />{f.label}</label> : <>
-                <label className="label">{f.label}{f.required && " *"}</label>
-                {f.type === "select" ? <select className="input" required={f.required} disabled={dis} value={String(v ?? "")} onChange={(e) => set(e.target.value)}><option value="">—</option>{f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
-                  : f.type === "multiselect" ? <div className="flex flex-wrap gap-2">{f.options?.map((o) => { const arr = (v as string[] | undefined) ?? []; return <label key={o.value} className="chip cursor-pointer"><input type="checkbox" className="me-1" checked={arr.includes(o.value)} onChange={(e) => set(e.target.checked ? [...arr, o.value] : arr.filter((x) => x !== o.value))} />{o.label}</label>; })}</div>
-                  : f.type === "list" ? <textarea className="input" rows={3} value={((v as string[] | undefined) ?? []).join("\n")} onChange={(e) => set(e.target.value.split("\n"))} />
-                  : <input className="input" type={f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "color" ? "color" : "text"} step="any" required={f.required} disabled={dis} value={f.type === "date" ? String(v ?? "").slice(0, 10) : String(v ?? "")} onChange={(e) => set(e.target.value)} />}
+                <label className="label" htmlFor={fid(f)}>{f.label}{f.required && " *"}</label>
+                {f.type === "select" ? <select id={fid(f)} className="input" required={f.required} disabled={dis} value={String(v ?? "")} onChange={(e) => set(e.target.value)}><option value="">—</option>{f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+                  : f.type === "multiselect" ? <div id={fid(f)} role="group" aria-label={f.label} className="flex flex-wrap gap-2">{f.options?.map((o) => { const arr = (v as string[] | undefined) ?? []; return <label key={o.value} className="chip cursor-pointer"><input type="checkbox" className="me-1" checked={arr.includes(o.value)} onChange={(e) => set(e.target.checked ? [...arr, o.value] : arr.filter((x) => x !== o.value))} />{o.label}</label>; })}</div>
+                  : f.type === "list" ? <textarea id={fid(f)} className="input" rows={3} value={((v as string[] | undefined) ?? []).join("\n")} onChange={(e) => set(e.target.value.split("\n"))} />
+                  : <input id={fid(f)} className="input" type={f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "color" ? "color" : "text"} step="any" required={f.required} disabled={dis} value={f.type === "date" ? String(v ?? "").slice(0, 10) : String(v ?? "")} onChange={(e) => set(e.target.value)} />}
               </>}
               {f.hint && <p className="text-[11px] muted mt-0.5">{f.hint}</p>}
             </div>;

@@ -47,7 +47,7 @@ export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated
   return (
     <Modal open={open} onClose={() => { setDirty(false); onClose(); }} title="Create issue" wide dirty={dirty}>
       {!meta ? <p className="muted text-sm">Loading…</p> : (
-        <form className="grid grid-cols-2 gap-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <form className="grid sm:grid-cols-2 gap-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div><label className="label" htmlFor="ci-p">Project</label>
             <select id="ci-p" className="input" value={pid} onChange={(e) => set("projectId", e.target.value)} disabled={!!projectId} required>
               {meta.projects.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.key})</option>)}
@@ -56,8 +56,8 @@ export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated
             <select id="ci-t" className="input" value={(f.typeId as string) ?? ""} onChange={(e) => set("typeId", e.target.value)} required>
               {meta.issueTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select></div>
-          <div className="col-span-2"><label className="label" htmlFor="ci-s">Summary *</label><input id="ci-s" className="input" value={(f.summary as string) ?? ""} onChange={(e) => set("summary", e.target.value)} required maxLength={255} /></div>
-          <div className="col-span-2"><label className="label" htmlFor="ci-d">Description</label><textarea id="ci-d" rows={4} className="input" value={(f.description as string) ?? ""} onChange={(e) => set("description", e.target.value)} /></div>
+          <div className="sm:col-span-2"><label className="label" htmlFor="ci-s">Summary *</label><input id="ci-s" className="input" value={(f.summary as string) ?? ""} onChange={(e) => set("summary", e.target.value)} required maxLength={255} /></div>
+          <div className="sm:col-span-2"><label className="label" htmlFor="ci-d">Description</label><textarea id="ci-d" rows={4} className="input" value={(f.description as string) ?? ""} onChange={(e) => set("description", e.target.value)} /></div>
           <div><label className="label" htmlFor="ci-a">Assignee</label>
             <select id="ci-a" className="input" value={(f.assigneeId as string) ?? ""} onChange={(e) => set("assigneeId", e.target.value)}><option value="">Unassigned</option>{meta.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
           <div><label className="label" htmlFor="ci-pr">Priority</label>
@@ -72,8 +72,8 @@ export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated
           <div><label className="label" htmlFor="ci-l">Labels (comma separated)</label><input id="ci-l" className="input" value={(f.labels as string) ?? ""} onChange={(e) => set("labels", e.target.value)} /></div>
           {typeName === "Bug" && <div><label className="label" htmlFor="ci-sev">Severity</label><select id="ci-sev" className="input" value={(f.severity as string) ?? ""} onChange={(e) => set("severity", e.target.value)}><option value="">—</option>{["S1", "S2", "S3", "S4"].map((s) => <option key={s}>{s}</option>)}</select></div>}
           {extra.map((x) => <div key={x.key}><label className="label" htmlFor={`ci-cf-${x.key}`}>{x.name}{x.required && " *"}</label><CustomFieldInput id={`ci-cf-${x.key}`} f={x} value={cf[x.key]} members={meta.members} required live onChange={(v) => { setCf((y) => ({ ...y, [x.key]: v })); setDirty(true); }} /></div>)}
-          <label className="flex items-center gap-2 text-sm col-span-2"><input type="checkbox" checked={!!f.isShowStopper} onChange={(e) => set("isShowStopper", e.target.checked)} />Show-stopper (blocks release / go-live)</label>
-          <div className="col-span-2 flex justify-end gap-2 pt-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.summary}>{busy ? "Creating…" : "Create"}</button></div>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={!!f.isShowStopper} onChange={(e) => set("isShowStopper", e.target.checked)} />Show-stopper (blocks release / go-live)</label>
+          <div className="sm:col-span-2 flex justify-end gap-2 pt-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.summary}>{busy ? "Creating…" : "Create"}</button></div>
         </form>
       )}
     </Modal>

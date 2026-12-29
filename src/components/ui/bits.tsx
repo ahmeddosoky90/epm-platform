@@ -39,7 +39,7 @@ export function Card({ title, action, children, className, pad = true }: { title
   return (
     <section className={clsx("card", className)}>
       {title && <div className="flex items-center justify-between px-4 pt-4 pb-2"><h3 className="text-sm font-semibold">{title}</h3>{action}</div>}
-      <div className={pad ? "px-4 pb-4" : ""}>{children}</div>
+      <div className={pad ? "px-4 pb-4" : "overflow-x-auto"}>{children}</div>
     </section>
   );
 }

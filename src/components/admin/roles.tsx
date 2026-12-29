@@ -30,9 +30,9 @@ export function RolesAdmin({ roles, catalogue, isSuper }: { roles: R[]; catalogu
     </div>}
     <Modal open={creating} onClose={() => setCreating(false)} title="New role">
       <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); const base = roles.find((r) => r.id === nf.copyFrom); try { const r = await apiFetch<{ id: string }>("/api/admin/roles", { method: "POST", json: { name: nf.name, description: nf.description || undefined, permissions: (base?.permissions ?? []).filter((p) => p !== "*") } }); toast.ok("Role created"); setCreating(false); setSel(r.id); router.refresh(); } catch (x) { toast.err(x); } }}>
-        <div><label className="label">Name *</label><input className="input" required minLength={2} value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} /></div>
-        <div><label className="label">Description</label><input className="input" value={nf.description} onChange={(e) => setNf({ ...nf, description: e.target.value })} /></div>
-        <div><label className="label">Start from</label><select className="input" value={nf.copyFrom} onChange={(e) => setNf({ ...nf, copyFrom: e.target.value })}><option value="">No permissions</option>{roles.filter((r) => !r.permissions.includes("*")).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
+        <div><label className="block"><span className="label">Name *</span><input className="input" required minLength={2} value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Description</span><input className="input" value={nf.description} onChange={(e) => setNf({ ...nf, description: e.target.value })} /></label></div>
+        <div><label className="block"><span className="label">Start from</span><select className="input" value={nf.copyFrom} onChange={(e) => setNf({ ...nf, copyFrom: e.target.value })}><option value="">No permissions</option>{roles.filter((r) => !r.permissions.includes("*")).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>
         <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setCreating(false)}>Cancel</button><button className="btn-primary">Create</button></div>
       </form>
     </Modal>

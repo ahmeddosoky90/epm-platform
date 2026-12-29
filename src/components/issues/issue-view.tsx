@@ -149,8 +149,8 @@ function LinkModal({ open, onClose, issueKey, onDone }: { open: boolean; onClose
 function LogModal({ open, onClose, issueKey, onDone }: { open: boolean; onClose: () => void; issueKey: string; onDone: () => void }) {
   const [h, setH] = useState("1"); const [d, setD] = useState(new Date().toISOString().slice(0, 10)); const [note, setNote] = useState(""); const toast = useToast();
   return <Modal open={open} onClose={onClose} title="Log work"><form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); try { await apiFetch(`/api/issues/${issueKey}/worklogs`, { method: "POST", json: { minutes: Math.round(Number(h) * 60), workDate: d, note: note || undefined } }); toast.ok("Work logged"); onClose(); onDone(); } catch (x) { toast.err(x); } }}>
-    <div className="grid grid-cols-2 gap-3"><div><label className="label">Hours</label><input className="input" type="number" min={0.25} step={0.25} value={h} onChange={(e) => setH(e.target.value)} /></div><div><label className="label">Date</label><input className="input" type="date" value={d} onChange={(e) => setD(e.target.value)} /></div></div>
-    <div><label className="label">Note</label><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+    <div className="grid sm:grid-cols-2 gap-3"><div><label className="block"><span className="label">Hours</span><input className="input" type="number" min={0.25} step={0.25} value={h} onChange={(e) => setH(e.target.value)} /></label></div><div><label className="block"><span className="label">Date</span><input className="input" type="date" value={d} onChange={(e) => setD(e.target.value)} /></label></div></div>
+    <div><label className="block"><span className="label">Note</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></label></div>
     <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary">Log</button></div>
   </form></Modal>;
 }

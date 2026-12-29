@@ -154,20 +154,20 @@ function TaskModal({ open, onClose, title, task, projectKey, tasks, deps, readOn
   };
   return (
     <Modal open={open} onClose={onClose} title={title} wide>
-      <form onSubmit={save} className="grid grid-cols-2 gap-3">
+      <form onSubmit={save} className="grid sm:grid-cols-2 gap-3">
         <fieldset disabled={readOnly} className="contents">
-          <div className="col-span-2"><label className="label">Name *</label><input className="input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-          {task?.isSummary ? <p className="col-span-2 text-sm muted">Summary task: dates ({fmt(task.start)} → {fmt(task.finish)}) and progress ({task.percentComplete}%) roll up from its sub-tasks.</p> : <>
-            <div><label className="label">Start *</label><input className="input" type="date" required value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></div>
-            <div><label className="label">Finish *</label><input className="input" type="date" required disabled={f.isMilestone} min={f.start} value={f.isMilestone ? f.start : f.finish} onChange={(e) => setF({ ...f, finish: e.target.value })} /></div>
-            <div><label className="label">% complete</label><input className="input" type="number" min={0} max={100} value={f.percentComplete} onChange={(e) => setF({ ...f, percentComplete: Number(e.target.value) })} /></div>
-            <div><label className="label">Parent (summary)</label><select className="input" value={f.parentId} onChange={(e) => setF({ ...f, parentId: e.target.value })}><option value="">Top level</option>{tasks.filter((t) => t.id !== task?.id && !t.isMilestone).map((t) => <option key={t.id} value={t.id}>{t.wbs} {t.name}</option>)}</select></div>
-            <div className="col-span-2"><label className="label">Resources (comma separated)</label><input className="input" value={f.resourceNames} onChange={(e) => setF({ ...f, resourceNames: e.target.value })} /></div>
-            <label className="col-span-2 text-sm flex items-center gap-2"><input type="checkbox" checked={f.isMilestone} onChange={(e) => setF({ ...f, isMilestone: e.target.checked })} />Milestone (zero duration)</label>
+          <div className="sm:col-span-2"><label className="block"><span className="label">Name *</span><input className="input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label></div>
+          {task?.isSummary ? <p className="sm:col-span-2 text-sm muted">Summary task: dates ({fmt(task.start)} → {fmt(task.finish)}) and progress ({task.percentComplete}%) roll up from its sub-tasks.</p> : <>
+            <div><label className="block"><span className="label">Start *</span><input className="input" type="date" required value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></label></div>
+            <div><label className="block"><span className="label">Finish *</span><input className="input" type="date" required disabled={f.isMilestone} min={f.start} value={f.isMilestone ? f.start : f.finish} onChange={(e) => setF({ ...f, finish: e.target.value })} /></label></div>
+            <div><label className="block"><span className="label">% complete</span><input className="input" type="number" min={0} max={100} value={f.percentComplete} onChange={(e) => setF({ ...f, percentComplete: Number(e.target.value) })} /></label></div>
+            <div><label className="block"><span className="label">Parent (summary)</span><select className="input" value={f.parentId} onChange={(e) => setF({ ...f, parentId: e.target.value })}><option value="">Top level</option>{tasks.filter((t) => t.id !== task?.id && !t.isMilestone).map((t) => <option key={t.id} value={t.id}>{t.wbs} {t.name}</option>)}</select></label></div>
+            <div className="sm:col-span-2"><label className="block"><span className="label">Resources (comma separated)</span><input className="input" value={f.resourceNames} onChange={(e) => setF({ ...f, resourceNames: e.target.value })} /></label></div>
+            <label className="sm:col-span-2 text-sm flex items-center gap-2"><input type="checkbox" checked={f.isMilestone} onChange={(e) => setF({ ...f, isMilestone: e.target.checked })} />Milestone (zero duration)</label>
           </>}
-          {task && task.baselineFinish && <p className="col-span-2 text-xs muted">Baseline: {fmt(task.baselineStart!)} → {fmt(task.baselineFinish)}{task.slipDays ? ` · ${task.slipDays > 0 ? "+" : ""}${task.slipDays} days` : ""}{task.totalFloat != null && !task.isSummary ? ` · total float ${Math.round(task.totalFloat)} days${task.critical ? " (critical)" : ""}` : ""}</p>}
+          {task && task.baselineFinish && <p className="sm:col-span-2 text-xs muted">Baseline: {fmt(task.baselineStart!)} → {fmt(task.baselineFinish)}{task.slipDays ? ` · ${task.slipDays > 0 ? "+" : ""}${task.slipDays} days` : ""}{task.totalFloat != null && !task.isSummary ? ` · total float ${Math.round(task.totalFloat)} days${task.critical ? " (critical)" : ""}` : ""}</p>}
         </fieldset>
-        {task && !task.isSummary && <div className="col-span-2 border-t border-line pt-3"><div className="label">Predecessors</div>
+        {task && !task.isSummary && <div className="sm:col-span-2 border-t border-line pt-3"><div className="label">Predecessors</div>
           {preds.length ? <ul className="text-sm mb-2">{preds.map((d) => <li key={d.id} className="flex items-center justify-between py-1"><span>{tasks.find((t) => t.id === d.predecessorId)?.name} · {d.type}{d.lagDays ? ` ${d.lagDays > 0 ? "+" : ""}${d.lagDays}d` : ""}</span>
             {!readOnly && <button type="button" className="btn-ghost btn-sm !px-1.5" aria-label="Remove dependency" onClick={async () => { try { await apiFetch(`/api/plan-tasks/${task.id}/deps?depId=${d.id}`, { method: "DELETE" }); toast.ok("Dependency removed"); router.refresh(); onDone(); } catch (x) { toast.err(x); } }}><Trash2 className="h-3.5 w-3.5" /></button>}</li>)}</ul> : <p className="text-sm muted mb-2">None</p>}
           {!readOnly && <div className="flex gap-2"><select className="input flex-1" value={dep.predecessorId} onChange={(e) => setDep({ ...dep, predecessorId: e.target.value })} aria-label="Predecessor"><option value="">Add predecessor…</option>{tasks.filter((t) => t.id !== task.id && !t.isSummary).map((t) => <option key={t.id} value={t.id}>{t.wbs} {t.name}</option>)}</select>
@@ -175,7 +175,7 @@ function TaskModal({ open, onClose, title, task, projectKey, tasks, deps, readOn
             <input className="input !w-20" type="number" value={dep.lagDays} onChange={(e) => setDep({ ...dep, lagDays: Number(e.target.value) })} aria-label="Lag days" title="Lag (days)" />
             <button type="button" className="btn-secondary" disabled={!dep.predecessorId} onClick={async () => { try { await apiFetch(`/api/plan-tasks/${task.id}/deps`, { method: "POST", json: dep }); toast.ok("Dependency added"); onDone(); } catch (x) { toast.err(x); } }}>Link</button></div>}
         </div>}
-        <div className="col-span-2 flex justify-between gap-2 pt-2">
+        <div className="sm:col-span-2 flex justify-between gap-2 pt-2">
           <div>{task && !readOnly && <button type="button" className="btn-danger" onClick={() => setDel(true)}><Trash2 className="h-4 w-4" />Delete</button>}</div>
           <div className="flex gap-2"><button type="button" className="btn-secondary" onClick={onClose}>{readOnly ? "Close" : "Cancel"}</button>{!readOnly && <button className="btn-primary">Save</button>}</div>
         </div>
