@@ -162,6 +162,7 @@ export async function changeWorkflow(ctx: Ctx, id: string, op: z.infer<typeof wo
         const used = await tx.issue.count({ where: { statusId: op.id } });
         if (used) throw badRequest(`Issues in this status: ${used}. Move them first.`);
         if (wf.statuses.find((s) => s.id === op.id)?.isInitial) throw badRequest("Choose another initial status first");
+        await tx.$executeRaw`UPDATE "BoardColumn" SET "statusIds" = array_remove("statusIds", ${op.id}) WHERE ${op.id} = ANY("statusIds")`;
         await tx.workflowStatus.delete({ where: { id: op.id } }); break;
       }
       case "addTransition": own(op.fromStatusId); own(op.toStatusId); await tx.workflowTransition.create({ data: { workflowId: id, name: op.name, fromStatusId: op.fromStatusId, toStatusId: op.toStatusId, allowedRoles: [], requiredFields: [] } }); break;

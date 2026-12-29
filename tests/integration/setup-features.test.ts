@@ -6,6 +6,7 @@ import { createProject } from "@/lib/services/projects";
 import { createIssue } from "@/lib/services/issues";
 import { importIssues, toIsoDate } from "@/lib/services/issue-import";
 import { addTeamToProject, assignWorkflow, createMilestone, createVersion, createWorkflow, createWorkspace, deleteVersion, deleteWorkflow, updateMilestone, updateVersion } from "@/lib/services/setup";
+import { changeWorkflow } from "@/lib/services/admin";
 import { parseCsv, decodeText } from "@/lib/csv";
 import { wants, prefsSchema } from "@/lib/notification-prefs";
 import { placeStatus } from "@/lib/calc/board-columns";
@@ -76,6 +77,15 @@ describe("workflows", () => {
     expect(await code(deleteWorkflow(head, src.id))).toBe(400);
     await assignWorkflow(head, src.id, projectId);
     expect(await code(deleteWorkflow(head, wf.id))).toBe(200); workflowId = "";
+  });
+  it("takes a deleted status off the boards", async () => {
+    const src = await prisma.workflow.findFirstOrThrow({ where: { workspaceId: head.workspaceId, isDefault: true } });
+    await changeWorkflow(head, src.id, { op: "addStatus", name: "Temporary", category: "IN_PROGRESS", color: "#123456" });
+    const s = await prisma.workflowStatus.findFirstOrThrow({ where: { workflowId: src.id, name: "Temporary" } });
+    const on = () => prisma.boardColumn.count({ where: { statusIds: { has: s.id } } });
+    expect(await on()).toBeGreaterThan(0);
+    await changeWorkflow(head, src.id, { op: "deleteStatus", id: s.id });
+    expect(await on()).toBe(0);
   });
   it("puts a new status in the column of its category", () => {
     const st = [{ id: "a", category: "TODO" }, { id: "b", category: "DONE" }];
