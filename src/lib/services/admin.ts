@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { can, hashPassword, requirePermission, validatePassword, type Ctx } from "../auth";
 import { audit } from "../audit";
+import { addStatusToBoards } from "./setup";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { randomToken, sha256 } from "../crypto";
 import { mailConfigured, sendMail } from "../integrations/mail";
@@ -134,7 +135,7 @@ export const workflowOpSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("updateTransition"), id: z.string().uuid(), name: z.string().trim().min(1).max(60).optional(), allowedRoles: z.array(z.string()).optional(), requiredFields: z.array(z.enum(["assigneeId", "resolution", "storyPoints", "dueDate", "fixVersionId", "originalEstimateMin"])).optional(),
     conditions: z.object({ noOpenBlockers: z.boolean().optional(), assigneeOnly: z.boolean().optional(), requireApproval: z.boolean().optional() }).optional(), postFunctions: z.object({ setResolution: z.string().max(40).nullable().optional(), clearResolution: z.boolean().optional(), assignToReporter: z.boolean().optional() }).optional() }),
   z.object({ op: z.literal("deleteTransition"), id: z.string().uuid() }),
-  z.object({ op: z.literal("rename"), name: z.string().trim().min(2).max(80), description: z.string().max(300).optional() }),
+  z.object({ op: z.literal("setDefault") }), z.object({ op: z.literal("rename"), name: z.string().trim().min(2).max(80), description: z.string().max(300).optional() }),
 ]);
 
 export async function workflowDetail(ctx: Ctx, id: string) {
@@ -149,7 +150,8 @@ export async function changeWorkflow(ctx: Ctx, id: string, op: z.infer<typeof wo
   const own = (sid: string | null) => { if (sid && !wf.statuses.some((s) => s.id === sid)) throw badRequest("Status does not belong to this workflow"); };
   await prisma.$transaction(async (tx) => {
     switch (op.op) {
-      case "addStatus": await tx.workflowStatus.create({ data: { workflowId: id, name: op.name, category: op.category, color: op.color, sortOrder: wf.statuses.length } }); break;
+      case "addStatus": { const s = await tx.workflowStatus.create({ data: { workflowId: id, name: op.name, category: op.category, color: op.color, sortOrder: wf.statuses.length } }); await addStatusToBoards(tx, id, s); break; }
+      case "setDefault": await tx.workflow.updateMany({ where: { workspaceId: ctx.workspaceId }, data: { isDefault: false } }); await tx.workflow.update({ where: { id }, data: { isDefault: true } }); break;
       case "updateStatus": {
         own(op.id);
         if (op.isInitial) await tx.workflowStatus.updateMany({ where: { workflowId: id }, data: { isInitial: false } });
@@ -192,7 +194,12 @@ export async function updateSettings(ctx: Ctx, b: z.infer<typeof settingsSchema>
 }
 
 /** One endpoint for the small configuration lists, each with its own validation and permission. */
+const milestoneLine = z.string().regex(/^.{1,120}\|\s*\d{1,4}\s*$/, 'Write each milestone as "Name | days after the start", for example "Go-live | 90"');
+const taskLine = z.string().regex(/^[^|]{1,40}\|\s*\S.{0,254}$/, 'Write each item as "Type | Summary", for example "Task | Draft the charter"');
 export const configSchema = z.discriminatedUnion("entity", [
+  z.object({ entity: z.literal("objective"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), code: z.string().trim().min(1).max(20).toUpperCase().optional(), title: z.string().trim().min(2).max(160).optional(), description: z.string().max(2000).nullable().optional(), targetDate: z.union([isoDate, z.literal("")]).nullable().optional() }),
+  z.object({ entity: z.literal("template"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().trim().min(2).max(80).optional(), description: z.string().max(500).nullable().optional(), methodology: z.enum(["AGILE", "WATERFALL", "HYBRID"]).optional(), milestones: z.array(milestoneLine).max(30).optional(), tasks: z.array(taskLine).max(50).optional() }),
+  z.object({ entity: z.literal("team"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().trim().min(2).max(60).optional(), memberIds: z.array(z.string().uuid()).max(200).optional() }),
   z.object({ entity: z.literal("holiday"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), date: isoDate.optional(), name: z.string().max(80).optional() }),
   z.object({ entity: z.literal("exchangeRate"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), currency: z.string().length(3).toUpperCase().optional(), rateToBase: z.string().regex(/^\d+(\.\d{1,6})?$/).optional(), effectiveDate: isoDate.optional() }),
   z.object({ entity: z.literal("lifecycleStage"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().max(60).optional(), requiresApproval: z.boolean().optional(), sortOrder: z.number().int().optional() }),
@@ -208,8 +215,36 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
   const need = (...k: string[]) => { for (const x of k) if ((c as Record<string, unknown>)[x] === undefined) throw badRequest(`${x} is required`); };
   const mine = async (model: { findFirst: (a: { where: { id: string; workspaceId: string } }) => Promise<unknown> }) => { need("id"); if (!(await model.findFirst({ where: { id: c.id!, workspaceId: ws } }))) throw notFound("Item"); };
   let result: unknown;
-  if (["issueType", "customField"].includes(c.entity)) requirePermission(ctx, "admin:workflows"); else requirePermission(ctx, "admin:workspace");
+  if (["issueType", "customField"].includes(c.entity)) requirePermission(ctx, "admin:workflows"); else if (c.entity === "objective") requirePermission(ctx, "portfolio:manage"); else if (c.entity === "team") { if (!can(ctx, "admin:users")) requirePermission(ctx, "admin:workspace"); } else requirePermission(ctx, "admin:workspace");
   switch (c.entity) {
+    case "objective": {
+      const data = { code: c.code, title: c.title, description: c.description, targetDate: c.targetDate === undefined ? undefined : c.targetDate ? new Date(c.targetDate + "T00:00:00Z") : null };
+      if (c.action === "create") { need("code", "title"); result = await prisma.strategicObjective.create({ data: { ...data, code: c.code!, title: c.title!, workspaceId: ws } }); }
+      else if (c.action === "update") { await mine(prisma.strategicObjective); result = await prisma.strategicObjective.update({ where: { id: c.id }, data }); }
+      else { await mine(prisma.strategicObjective); const n = await prisma.projectObjective.count({ where: { objectiveId: c.id } }); if (n) throw badRequest(`${n} project(s) are linked to this objective`); await prisma.strategicObjective.delete({ where: { id: c.id } }); }
+      break;
+    }
+    case "template": {
+      const cur = c.id ? await prisma.projectTemplate.findFirst({ where: { id: c.id, workspaceId: ws } }) : null;
+      if (c.action !== "create" && !cur) throw notFound("Template");
+      if (c.action === "delete") { await prisma.projectTemplate.delete({ where: { id: c.id } }); break; }
+      const types = new Map((await prisma.issueType.findMany({ where: { workspaceId: ws } })).map((t) => [t.name.toLowerCase(), t.name]));
+      const split = (l: string) => { const at = l.lastIndexOf("|"); return [l.slice(0, at).trim(), l.slice(at + 1).trim()]; };
+      const def = { ...((cur?.definition as object | undefined) ?? { milestones: [], tasks: [] }),
+        ...(c.milestones ? { milestones: c.milestones.map(split).map(([name, d]) => ({ name, offsetDays: Number(d) })) } : {}),
+        ...(c.tasks ? { tasks: c.tasks.map((l) => { const at = l.indexOf("|"); const type = types.get(l.slice(0, at).trim().toLowerCase()); if (!type) throw badRequest(`Unknown issue type "${l.slice(0, at).trim()}"`); return { type, summary: l.slice(at + 1).trim() }; }) } : {}) };
+      if (c.action === "create") { need("name"); result = await prisma.projectTemplate.create({ data: { workspaceId: ws, name: c.name!, description: c.description, methodology: c.methodology ?? "HYBRID", definition: def } }); }
+      else result = await prisma.projectTemplate.update({ where: { id: c.id }, data: { name: c.name, description: c.description, methodology: c.methodology, definition: def } });
+      break;
+    }
+    case "team": {
+      if (c.action === "delete") { await mine(prisma.team); await prisma.team.delete({ where: { id: c.id } }); break; }
+      if (c.memberIds?.length && (await prisma.workspaceMember.count({ where: { workspaceId: ws, userId: { in: c.memberIds } } })) !== new Set(c.memberIds).size) throw badRequest("Team members must belong to this workspace");
+      const members = c.memberIds ? { create: [...new Set(c.memberIds)].map((userId) => ({ userId })) } : undefined;
+      if (c.action === "create") { need("name"); result = await prisma.team.create({ data: { workspaceId: ws, name: c.name!, members } }); }
+      else { await mine(prisma.team); result = await prisma.team.update({ where: { id: c.id }, data: { name: c.name, ...(members ? { members: { deleteMany: {}, ...members } } : {}) } }); }
+      break;
+    }
     case "holiday": if (c.action === "create") { need("date", "name"); result = await prisma.holiday.create({ data: { workspaceId: ws, date: new Date(c.date + "T00:00:00Z"), name: c.name! } }); } else { await mine(prisma.holiday); await prisma.holiday.delete({ where: { id: c.id } }); } break;
     case "exchangeRate": if (c.action === "create") { need("currency", "rateToBase", "effectiveDate"); result = await prisma.exchangeRate.upsert({ where: { workspaceId_currency_effectiveDate: { workspaceId: ws, currency: c.currency!, effectiveDate: new Date(c.effectiveDate + "T00:00:00Z") } }, create: { workspaceId: ws, currency: c.currency!, rateToBase: new Prisma.Decimal(c.rateToBase!), effectiveDate: new Date(c.effectiveDate + "T00:00:00Z") }, update: { rateToBase: new Prisma.Decimal(c.rateToBase!) } }); } else { await mine(prisma.exchangeRate); await prisma.exchangeRate.delete({ where: { id: c.id } }); } break;
     case "lifecycleStage":

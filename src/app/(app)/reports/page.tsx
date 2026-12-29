@@ -2,18 +2,25 @@ import Link from "next/link";
 import { requireCtx, pagePermission, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { projectScope } from "@/lib/services/access";
+import { reportConfig } from "@/lib/reports";
+import { SavedReports } from "@/components/reports/saved-reports";
 import { PageHeader, Card } from "@/components/ui/bits";
 
 /** Report catalogue: every entry opens a live report or downloads an export built from current data. */
 export default async function Reports() {
   const ctx = await requireCtx(); pagePermission(ctx, "report:view");
-  const projects = await prisma.project.findMany({ where: { AND: [projectScope(ctx), { archivedAt: null }] }, select: { key: true, name: true, methodology: true }, orderBy: { key: "asc" } });
+  const [projects, saved] = await Promise.all([
+    prisma.project.findMany({ where: { AND: [projectScope(ctx), { archivedAt: null }] }, select: { key: true, name: true, methodology: true }, orderBy: { key: "asc" } }),
+    prisma.savedReport.findMany({ where: { workspaceId: ctx.workspaceId, OR: [{ ownerId: ctx.user.id }, { shared: true }] }, orderBy: { name: "asc" } }),
+  ]);
+  const reports = saved.flatMap((r) => { const c = reportConfig.safeParse(r.config); return c.success ? [{ id: r.id, name: r.name, shared: r.shared, ownerId: r.ownerId, config: c.data }] : []; });
   const exp = can(ctx, "report:export"); const fin = can(ctx, "finance:view");
   const Row = ({ title, desc, links }: { title: string; desc: string; links: { label: string; href: string; dl?: boolean }[] }) => (
     <li className="flex items-start justify-between gap-4 py-3"><div><div className="font-medium text-sm">{title}</div><div className="text-xs muted">{desc}</div></div>
       <div className="flex gap-2 shrink-0">{links.map((l) => l.dl ? <a key={l.label} className="btn-secondary btn-sm" href={l.href}>{l.label}</a> : <Link key={l.label} className="btn-secondary btn-sm" href={l.href}>{l.label}</Link>)}</div></li>);
   return (<>
-    <PageHeader title="Reports" subtitle="Live reports and exports. CSV and Excel files are generated from current data at download time." />
+    <PageHeader title="Reports" subtitle="Live reports and exports. CSV and Excel files are generated from current data at download time. Dashboards and project reports can be printed or saved as PDF." />
+    <SavedReports reports={reports} me={ctx.user.id} projects={projects} canExport={exp} canFinance={fin} />
     <div className="grid lg:grid-cols-2 gap-4">
       <Card title="Portfolio & PMO"><ul className="divide-y divide-line">
         <Row title="Executive dashboard" desc="Health, investment, delayed projects and top risks" links={[{ label: "Open", href: "/dashboards?view=executive" }]} />

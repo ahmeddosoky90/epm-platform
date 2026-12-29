@@ -4,14 +4,14 @@ import { useRouter } from "next/navigation";
 import { Upload, Download, Trash2, Plus, Pencil, History } from "lucide-react";
 import { Modal, Confirm } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
-import { apiFetch } from "@/lib/client";
+import { apiFetch, tooLarge } from "@/lib/client";
 
 type Version = { id: string; version: number; fileName: string; sizeBytes: number; uploadedById: string; createdAt: string };
 type Doc = { id: string; title: string; category: string; status: string; issueKey: string | null; gateStageId: string | null; versions: Version[] };
 const STATUS: Record<string, string> = { DRAFT: "#8e8e93", IN_REVIEW: "#ff9f0a", APPROVED: "#34c759" };
 const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
 
-export function DocumentLibrary({ projectKey, docs, gates, users, categories, canUpload, canApprove, canDelete, me }: { projectKey: string; docs: Doc[]; gates: { id: string; name: string }[]; users: Record<string, string>; categories: readonly string[]; canUpload: boolean; canApprove: boolean; canDelete: boolean; me: string }) {
+export function DocumentLibrary({ projectKey, docs, gates, users, categories, canUpload, canApprove, canDelete, me, maxMb }: { projectKey: string; docs: Doc[]; gates: { id: string; name: string }[]; users: Record<string, string>; categories: readonly string[]; canUpload: boolean; canApprove: boolean; canDelete: boolean; me: string; maxMb: number }) {
   const [upload, setUpload] = useState<null | { documentId?: string; title?: string }>(null);
   const [hist, setHist] = useState<Doc | null>(null); const [del, setDel] = useState<Doc | null>(null);
   const [filter, setFilter] = useState("");
@@ -47,7 +47,7 @@ export function DocumentLibrary({ projectKey, docs, gates, users, categories, ca
             </div></td>
           </tr>); })}</tbody></table></div>)}
 
-    <UploadModal open={!!upload} target={upload} onClose={() => setUpload(null)} projectKey={projectKey} gates={gates} categories={categories} onDone={() => { setUpload(null); router.refresh(); }} />
+    <UploadModal open={!!upload} target={upload} onClose={() => setUpload(null)} projectKey={projectKey} gates={gates} categories={categories} maxMb={maxMb} onDone={() => { setUpload(null); router.refresh(); }} />
     <Modal open={!!hist} onClose={() => setHist(null)} title={`Versions · ${hist?.title ?? ""}`}>
       <ul className="divide-y divide-line text-sm">{hist?.versions.map((v) => <li key={v.id} className="flex items-center justify-between py-2"><span><b>v{v.version}</b> · {v.fileName} · {kb(v.sizeBytes)}<br /><span className="text-xs muted">{new Date(v.createdAt).toLocaleString("en-GB")} · {users[v.uploadedById]}</span></span><a className="btn-secondary btn-sm" href={`/api/documents/${hist.id}?version=${v.version}`}>Download</a></li>)}</ul>
     </Modal>
@@ -55,7 +55,7 @@ export function DocumentLibrary({ projectKey, docs, gates, users, categories, ca
   </>);
 }
 
-function UploadModal({ open, target, onClose, projectKey, gates, categories, onDone }: { open: boolean; target: { documentId?: string; title?: string } | null; onClose: () => void; projectKey: string; gates: { id: string; name: string }[]; categories: readonly string[]; onDone: () => void }) {
+function UploadModal({ open, target, onClose, projectKey, gates, categories, maxMb, onDone }: { open: boolean; target: { documentId?: string; title?: string } | null; onClose: () => void; projectKey: string; gates: { id: string; name: string }[]; categories: readonly string[]; maxMb: number; onDone: () => void }) {
   const [f, setF] = useState<Record<string, string>>({ category: categories[0] }); const [file, setFile] = useState<File | null>(null); const [busy, setBusy] = useState(false);
   const toast = useToast();
   return (
@@ -75,8 +75,8 @@ function UploadModal({ open, target, onClose, projectKey, gates, categories, onD
           <div><label className="label">Related issue key</label><input className="input" placeholder={`${projectKey}-12`} value={f.issueKey ?? ""} onChange={(e) => setF({ ...f, issueKey: e.target.value.toUpperCase() })} /></div>
         </>}
         {target?.documentId && <p className="text-sm muted">An approved document returns to draft when a new version is uploaded, so it is reviewed again.</p>}
-        <input type="file" className="input" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="File" />
-        <p className="text-xs muted">Max 25 MB. Office, PDF, images, text, CSV, ZIP and MS Project files. Executables are rejected.</p>
+        <input type="file" className="input" required onChange={(e) => { const x = e.target.files?.[0] ?? null; const big = x && tooLarge(x, maxMb); if (big) { toast.err(big); e.target.value = ""; setFile(null); } else setFile(x); }} aria-label="File" />
+        <p className="text-xs muted">Max {maxMb} MB. Office, PDF, images, text, CSV, ZIP and MS Project files. Executables are rejected.</p>
         <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={!file || busy}>{busy ? "Uploading…" : "Upload"}</button></div>
       </form>
     </Modal>

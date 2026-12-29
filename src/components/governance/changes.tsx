@@ -11,7 +11,7 @@ import { money, date } from "@/lib/format";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const C: Record<string, string> = { SUBMITTED: "#0a84ff", APPROVED: "#34c759", REJECTED: "#ff3b30", IMPLEMENTED: "#5856d6", CLOSED: "#8e8e93", DRAFT: "#8e8e93" };
-export function ChangeList({ data, canCreate, canManage, myRole, isSuper, canApprove }: { data: any; canCreate: boolean; canManage: boolean; myRole: string; isSuper: boolean; canApprove: boolean }) {
+export function ChangeList({ data, canCreate, canManage, canApprove }: { data: any; canCreate: boolean; canManage: boolean; canApprove: boolean }) {
   const [open, setOpen] = useState(false); const [f, setF] = useState<Record<string, string>>({ category: "Scope", scheduleImpactDays: "0", financialImpact: "0" });
   const toast = useToast(); const router = useRouter();
   const act = async (id: string, action: string) => { try { await apiFetch(`/api/changes/${id}`, { method: "POST", json: { action } }); toast.ok(action === "implement" ? "Change implemented — baseline, end date and budget updated" : "Closed"); router.refresh(); } catch (e) { toast.err(e); } };
@@ -30,7 +30,7 @@ export function ChangeList({ data, canCreate, canManage, myRole, isSuper, canApp
         {c.justification && <p className="text-xs muted mt-2">Justification: {c.justification}</p>}
         <div className="flex items-center gap-3 mt-3 flex-wrap">{c.approvals.map((a: any) => <span key={a.id} className="text-xs flex items-center gap-1"><span className="chip bg-black/5">{a.step}</span><span className="capitalize">{a.approverRole.replace(/_/g, " ").toLowerCase()}</span><Chip color={a.decision === "APPROVED" ? "#34c759" : a.decision === "REJECTED" ? "#ff3b30" : "#8e8e93"}>{a.decision}</Chip>{a.approver && <span className="muted">{a.approver.name}</span>}</span>)}
           <span className="flex-1" />
-          {current && c.status === "SUBMITTED" && canApprove && (isSuper || current.approverRole === myRole) && <ApprovalActions approvalId={current.id} />}
+          {current && c.status === "SUBMITTED" && canApprove && current.mine && <ApprovalActions approvalId={current.id} />}
           {canManage && c.status === "APPROVED" && <button className="btn-primary btn-sm" onClick={() => act(c.id, "implement")}>Implement change</button>}
           {canManage && ["IMPLEMENTED", "REJECTED"].includes(c.status) && <button className="btn-secondary btn-sm" onClick={() => act(c.id, "close")}>Close</button>}
         </div>

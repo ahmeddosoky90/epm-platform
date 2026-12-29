@@ -406,7 +406,7 @@ export async function getIssueDetail(ctx: Ctx, idOrKey: string) {
       parent: { select: { id: true, key: true, summary: true } },
       children: { where: { deletedAt: null }, include: { status: true, type: true, assignee: { select: { name: true } } }, orderBy: { number: "asc" } },
       sprint: { select: { id: true, name: true, state: true } }, fixVersion: true,
-      comments: { where: { deletedAt: null }, include: { author: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } },
+      comments: { where: { deletedAt: null }, include: { author: { select: { id: true, name: true, avatarUrl: true } } }, orderBy: { createdAt: "asc" } },
       history: { orderBy: { createdAt: "desc" }, take: 200 },
       workLogs: { include: { user: { select: { name: true } } }, orderBy: { workDate: "desc" } },
       attachments: { orderBy: { createdAt: "desc" } },

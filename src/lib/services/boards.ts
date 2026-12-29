@@ -21,7 +21,7 @@ export async function boardData(ctx: Ctx, boardId: string) {
       // Kanban hides done items older than 14 days to keep the board fast
       ...(board.kind === "KANBAN" ? { OR: [{ resolvedAt: null }, { resolvedAt: { gte: new Date(Date.now() - 14 * 86400000) } }] } : {}),
       type: { level: { lt: 3 } } },
-    include: { type: true, status: true, assignee: { select: { id: true, name: true } }, parent: { select: { key: true, summary: true } }, linksIn: { where: { type: "BLOCKS", source: { status: { category: { not: "DONE" } }, deletedAt: null } }, select: { id: true } } },
+    include: { type: true, status: true, assignee: { select: { id: true, name: true, avatarUrl: true } }, parent: { select: { key: true, summary: true } }, linksIn: { where: { type: "BLOCKS", source: { status: { category: { not: "DONE" } }, deletedAt: null } }, select: { id: true } } },
     orderBy: { rank: "asc" },
   });
   // Statuses that no column shows (for example one added to the workflow later) are reported, so issues never vanish silently

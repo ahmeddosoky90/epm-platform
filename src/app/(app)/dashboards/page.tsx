@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { portfolioSummary, issueStats, raidSummary, governanceCompliance } from "@/lib/services/metrics";
 import { PageHeader, Stat, Card, Health, Chip, Empty } from "@/components/ui/bits";
 import { Bars, Donut, Lines } from "@/components/charts/charts";
+import { PrintButton } from "@/components/ui/print-button";
 import { money, date } from "@/lib/format";
 
 const VIEWS = { executive: "Executive", pmo: "PMO", pm: "Project manager" } as const;
@@ -14,7 +15,7 @@ export default async function Dashboards({ searchParams }: { searchParams: Promi
   const v = (await searchParams).view;
   const view: View = v === "pmo" || v === "pm" ? v : v === "executive" ? "executive" : ctx.roleKey === "PROJECT_MANAGER" ? "pm" : ctx.roleKey === "PMO_ADMIN" ? "pmo" : "executive";
   return (<>
-    <PageHeader title="Dashboards" subtitle="Live figures from projects, issues, budgets and approvals." actions={<div className="inline-flex rounded-lg bg-black/5 dark:bg-white/10 p-0.5">{(Object.keys(VIEWS) as View[]).map((k) => <Link key={k} href={`?view=${k}`} className={`px-3 h-8 inline-flex items-center text-sm rounded-md ${view === k ? "bg-[var(--card)] shadow-sm font-medium" : ""}`}>{VIEWS[k]}</Link>)}</div>} />
+    <PageHeader title="Dashboards" subtitle="Live figures from projects, issues, budgets and approvals." actions={<><PrintButton /><div className="inline-flex print:hidden rounded-lg bg-black/5 dark:bg-white/10 p-0.5">{(Object.keys(VIEWS) as View[]).map((k) => <Link key={k} href={`?view=${k}`} className={`px-3 h-8 inline-flex items-center text-sm rounded-md ${view === k ? "bg-surface shadow-sm font-medium" : ""}`}>{VIEWS[k]}</Link>)}</div></>} />
     {view === "executive" ? <Executive /> : view === "pmo" ? <Pmo /> : <Pm />}
   </>);
 }

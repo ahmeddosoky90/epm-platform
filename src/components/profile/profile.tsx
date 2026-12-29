@@ -4,7 +4,9 @@ import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { ShieldCheck } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
-import { apiFetch } from "@/lib/client";
+import { Avatar } from "@/components/ui/bits";
+import { PREF_GROUPS, type NotificationPrefs, type PrefGroup } from "@/lib/notification-prefs";
+import { apiFetch, tooLarge } from "@/lib/client";
 
 export function ProfileForm({ user }: { user: { name: string; jobTitle: string | null; locale: string; email: string } }) {
   const [f, setF] = useState({ name: user.name, jobTitle: user.jobTitle ?? "", locale: user.locale });
@@ -39,10 +41,17 @@ export function PasswordForm() {
 }
 
 export function MfaPanel({ enabled }: { enabled: boolean }) {
+  const [off, setOff] = useState<{ password: string; code: string } | null>(null);
   const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null); const [code, setCode] = useState("");
   const toast = useToast(); const router = useRouter();
   if (enabled) return (<div className="space-y-3"><p className="text-sm flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-[#34c759]" />Two-step verification is on. You will be asked for a 6-digit code from your authenticator app at sign-in.</p>
-    <button className="btn-secondary" onClick={async () => { try { await apiFetch("/api/auth/mfa", { method: "DELETE" }); toast.ok("Two-step verification turned off"); router.refresh(); } catch (x) { toast.err(x); } }}>Turn off</button></div>);
+    {!off ? <button className="btn-secondary" onClick={() => setOff({ password: "", code: "" })}>Turn off</button> :
+      <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); try { await apiFetch("/api/auth/mfa", { method: "DELETE", json: off }); toast.ok("Two-step verification turned off"); setOff(null); router.refresh(); } catch (x) { toast.err(x); } }}>
+        <p className="text-xs muted">Confirm that it is you. Your account will be protected by your password only.</p>
+        <div><label className="label" htmlFor="mfa-p">Current password</label><input id="mfa-p" className="input" type="password" autoComplete="current-password" required value={off.password} onChange={(e) => setOff({ ...off, password: e.target.value })} /></div>
+        <div><label className="label" htmlFor="mfa-c">6-digit code</label><input id="mfa-c" className="input !w-40 tracking-widest" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={off.code} onChange={(e) => setOff({ ...off, code: e.target.value.replace(/\D/g, "") })} /></div>
+        <div className="flex gap-2"><button className="btn-danger">Turn off</button><button type="button" className="btn-secondary" onClick={() => setOff(null)}>Cancel</button></div>
+      </form>}</div>);
   return (<div className="space-y-3">
     <p className="text-sm">Protect your account with a time-based code from an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password…).</p>
     {!setup ? <button className="btn-primary" onClick={async () => { try { const r = await apiFetch<{ secret: string; uri: string }>("/api/auth/mfa", { method: "PUT" }); setSetup({ secret: r.secret, qr: await QRCode.toDataURL(r.uri, { margin: 1, width: 180 }) }); } catch (x) { toast.err(x); } }}>Set up</button> : (
@@ -59,4 +68,24 @@ export function MfaPanel({ enabled }: { enabled: boolean }) {
 export function RevokeSessions({ others }: { others: number }) {
   const toast = useToast(); const router = useRouter();
   return <button className="btn-secondary" disabled={!others} onClick={async () => { try { const r = await apiFetch<{ revoked: number }>("/api/me", { method: "DELETE" }); toast.ok(`Signed out ${r.revoked} other session(s)`); router.refresh(); } catch (x) { toast.err(x); } }}>Sign out other sessions ({others})</button>;
+}
+
+export function AvatarForm({ name, src }: { name: string; src: string | null }) {
+  const toast = useToast(); const router = useRouter(); const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>, msg: string) => { setBusy(true); try { await fn(); toast.ok(msg); router.refresh(); } catch (x) { toast.err(x); } finally { setBusy(false); } };
+  return <div className="flex items-center gap-3 mb-4"><Avatar name={name} src={src} size={56} /><div className="flex gap-2 flex-wrap items-center">
+    <label className="btn-secondary btn-sm cursor-pointer">{busy ? "Uploading…" : "Change picture"}<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; const big = tooLarge(f, 2); if (big) { toast.err(big); return; } const fd = new FormData(); fd.set("file", f); run(() => apiFetch("/api/me/avatar", { method: "POST", body: fd }), "Picture saved"); }} /></label>
+    {src && <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => run(() => apiFetch("/api/me/avatar", { method: "DELETE" }), "Picture removed")}>Remove</button>}
+    <span className="text-xs muted">PNG, JPG or WebP, up to 2 MB</span></div></div>;
+}
+
+export function NotificationPreferences({ prefs, emailOn }: { prefs: NotificationPrefs; emailOn: boolean }) {
+  const [p, setP] = useState<NotificationPrefs>(prefs ?? {}); const toast = useToast(); const router = useRouter();
+  const groups = Object.entries(PREF_GROUPS) as [PrefGroup, { label: string; alwaysInApp?: boolean }][];
+  const box = (k: PrefGroup, ch: "app" | "email", label: string, locked?: boolean) => <input type="checkbox" aria-label={label} disabled={locked} checked={locked || p[k]?.[ch] !== false} onChange={(e) => setP({ ...p, [k]: { ...p[k], [ch]: e.target.checked } })} />;
+  return <form onSubmit={async (e) => { e.preventDefault(); try { await apiFetch("/api/me", { method: "PATCH", json: { notificationPrefs: p } }); toast.ok("Notification preferences saved"); router.refresh(); } catch (x) { toast.err(x); } }}>
+    <table className="table"><thead><tr><th>Notify me about</th><th>In the app</th><th>By email</th></tr></thead>
+      <tbody>{groups.map(([k, g]) => <tr key={k}><td>{g.label}{g.alwaysInApp && <span className="text-xs muted"> (always in the app)</span>}</td><td>{box(k, "app", `${g.label}: in the app`, g.alwaysInApp)}</td><td>{box(k, "email", `${g.label}: by email`)}</td></tr>)}</tbody></table>
+    <div className="px-4 py-3 flex items-center gap-3"><button className="btn-primary">Save preferences</button>{!emailOn && <span className="text-xs muted">Email is not set up on this server yet, so only the app notifications are sent.</span>}</div>
+  </form>;
 }

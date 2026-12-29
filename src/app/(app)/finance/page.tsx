@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { portfolioSummary } from "@/lib/services/metrics";
 import { PageHeader, Stat, Card, Health, Empty } from "@/components/ui/bits";
 import { Bars, Combo, Donut } from "@/components/charts/charts";
+import { PrintButton } from "@/components/ui/print-button";
 import { money } from "@/lib/format";
 import { D } from "@/lib/calc/money";
 
@@ -50,7 +51,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
 
   return (<>
     <PageHeader title="Financials" subtitle={`All amounts in ${c}. Foreign-currency transactions are converted at the rate effective on their date.`}
-      actions={<div className="flex gap-2">
+      actions={<div className="flex gap-2 print:hidden"><PrintButton />
         <form method="get"><select name="portfolio" defaultValue={sp.portfolio ?? ""} className="input !w-auto" aria-label="Portfolio"><option value="">All portfolios</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select> <button className="btn-secondary">Filter</button></form>
         {can(ctx, "report:export") && <a className="btn-secondary" href="/api/export/projects?format=xlsx">Export</a>}
       </div>} />

@@ -11,9 +11,10 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const ctx = await getCtx();
   if (!ctx) redirect("/login");
-  const [workspaces, unread] = await Promise.all([
+  const [workspaces, unread, self] = await Promise.all([
     prisma.workspaceMember.findMany({ where: { userId: ctx.user.id }, include: { workspace: { select: { id: true, name: true } } } }),
     prisma.notification.count({ where: { userId: ctx.user.id, readAt: null } }),
+    prisma.user.findUnique({ where: { id: ctx.user.id }, select: { avatarUrl: true } }),
   ]);
   const P = (p: Parameters<typeof can>[1]) => can(ctx, p);
   const nav: NavItem[] = [
@@ -37,7 +38,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const localNav = nav.map((n) => ({ ...n, label: t(lang, n.label), section: n.section && t(lang, n.section) }));
   return (
     <ToastProvider>
-      <Shell lang={lang} nav={localNav} user={{ name: ctx.user.name, email: ctx.user.email, role: ctx.roleName }} workspace={ctx.workspace} workspaces={workspaces.map((w) => w.workspace)} unread={unread} canCreate={P("issue:create")}>
+      <Shell lang={lang} nav={localNav} user={{ name: ctx.user.name, email: ctx.user.email, role: ctx.roleName, avatarUrl: self?.avatarUrl ?? null }} workspace={ctx.workspace} workspaces={workspaces.map((w) => w.workspace)} unread={unread} canCreate={P("issue:create")} canAddWorkspace={ctx.permissions.includes("*")}>
         {children}
       </Shell>
     </ToastProvider>

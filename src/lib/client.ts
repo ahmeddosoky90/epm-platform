@@ -21,3 +21,6 @@ export async function apiFetch<T = unknown>(url: string, init: RequestInit & { j
   }
   return payload?.data as T;
 }
+
+/** Checks the size in the browser, so nobody waits for a long upload that the server will refuse. */
+export function tooLarge(file: File, maxMb: number): Error | null { return file.size > maxMb * 1024 * 1024 ? new Error(`${file.name} is ${(file.size / 1048576).toFixed(1)} MB. The limit is ${maxMb} MB.`) : null; }

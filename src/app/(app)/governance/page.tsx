@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { canDecide } from "@/lib/services/governance";
 import { governanceCompliance } from "@/lib/services/metrics";
 import { PageHeader, Card, Stat, Chip, Empty } from "@/components/ui/bits";
 import { Bars } from "@/components/charts/charts";
@@ -12,8 +13,7 @@ export default async function GovernancePage() {
   const ctx = await requireCtx();
   const g = await governanceCompliance(ctx);
   const members = (await prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId }, include: { user: { select: { id: true, name: true } } } })).map((m) => m.user);
-  const isSuper = ctx.permissions.includes("*");
-  const mine = g.actionable.filter((a) => isSuper || a.approverRole === ctx.roleKey || a.approverId === ctx.user.id);
+  const mine = g.actionable.filter((a) => canDecide(ctx, a, (a.gate?.project ?? a.changeRequest?.project)!));
   const stageCounts = Object.values(g.projects.reduce<Record<string, { name: string; value: number }>>((acc, p) => { const n = p.lifecycleStage?.name ?? "—"; acc[n] ??= { name: n, value: 0 }; acc[n].value++; return acc; }, {}));
   const kinds = Object.entries(g.exceptions.reduce<Record<string, number>>((a, e) => { a[e.kind] = (a[e.kind] ?? 0) + 1; return a; }, {})).map(([name, value]) => ({ name, value }));
   return (
@@ -25,7 +25,7 @@ export default async function GovernancePage() {
         <Stat label="Pending approvals (all)" value={g.actionable.length} />
         <Stat label="Waiting on you" value={mine.length} tone={mine.length ? "#0a84ff" : undefined} />
       </div>
-      {can(ctx, "governance:approve") && <Card title="Approvals waiting on you" pad={false} className="mb-4">
+      {(can(ctx, "governance:approve") || mine.length > 0) && <Card title="Approvals waiting on you" pad={false} className="mb-4">
         {mine.length === 0 ? <Empty title="Nothing waiting on you" /> : <table className="table"><thead><tr><th>Item</th><th>Project</th><th>Step</th><th>Submitted</th><th /></tr></thead><tbody>{mine.map((a) => {
           const proj = a.gate?.project ?? a.changeRequest?.project; const link = a.gate ? `/projects/${proj!.key}/governance` : `/projects/${proj!.key}/changes`;
           return <tr key={a.id}><td><Link className="text-accent" href={link}>{a.gate ? `Gate · ${a.gate.stage.name}` : `Change · ${a.changeRequest!.title}`}</Link></td><td>{proj!.name}</td><td className="text-xs">{a.step} · {a.approverRole.replace(/_/g, " ").toLowerCase()}</td><td className="text-xs">{date(a.gate?.submittedAt ?? a.changeRequest?.createdAt, ctx.workspace.timezone)}</td><td><ApprovalActions approvalId={a.id} members={members} /></td></tr>; })}</tbody></table>}

@@ -44,7 +44,7 @@ body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiase
   textarea.input { @apply h-auto py-2; }
   .label { @apply block text-xs font-medium text-ink-2 mb-1; }
   .table { @apply w-full text-sm; }
-  .table th { @apply text-left text-xs font-medium text-ink-3 px-3 py-2 border-b border-line whitespace-nowrap; }
+  .table th { @apply text-start text-xs font-medium text-ink-3 px-3 py-2 border-b border-line whitespace-nowrap; }
   .table td { @apply px-3 py-2 border-b border-line align-middle; }
   .table tr:last-child td { @apply border-b-0; }
   .table tbody tr:hover { @apply bg-black/[0.02] dark:bg-white/[0.03]; }
@@ -56,3 +56,12 @@ body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiase
   .tab-active { @apply bg-surface shadow-card text-ink-1 font-medium; }
 }
 [dir="rtl"] .rtl-flip { transform: scaleX(-1); }
+
+@media print {
+  :root, :root:not([data-theme="light"]) { --bg: #fff; --surface: #fff; --surface-2: #fafafc; --ink-1: #1d1d1f; --ink-2: #515154; --ink-3: #6e6e73; --line: rgba(0, 0, 0, 0.15); color-scheme: light; }
+  @page { size: A4 landscape; margin: 12mm; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .card { box-shadow: none !important; break-inside: avoid; }
+  button, [role="tablist"], [role="status"] { display: none !important; }
+  main { padding: 0 !important; max-width: none !important; }
+}

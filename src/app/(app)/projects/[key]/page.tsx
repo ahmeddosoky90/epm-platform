@@ -7,12 +7,13 @@ import { Card, Stat, Progress, Health, Chip, Avatar, Empty } from "@/components/
 import { Donut } from "@/components/charts/charts";
 import { money, date, ago } from "@/lib/format";
 import { riskBand } from "@/lib/calc/risk";
+import { MilestonesCard, VersionsCard } from "@/components/projects/milestones";
 import { ProjectActions } from "@/components/projects/actions";
 
 export default async function ProjectOverview({ params }: { params: Promise<{ key: string }> }) {
   const ctx = await requireCtx(); const p = await loadProject(ctx, (await params).key);
-  const [full, fin, stats, milestones, risks, raid, allocations, activity, reports, deps, stages] = await Promise.all([
-    prisma.project.findUniqueOrThrow({ where: { id: p.id }, include: { portfolio: true, program: true, objectives: { include: { objective: true } }, members: { include: { user: { select: { id: true, name: true, jobTitle: true } } } } } }),
+  const [full, fin, stats, milestones, risks, raid, allocations, activity, reports, deps, stages, versions, objectives] = await Promise.all([
+    prisma.project.findUniqueOrThrow({ where: { id: p.id }, include: { portfolio: true, program: true, objectives: { include: { objective: true } }, members: { include: { user: { select: { id: true, name: true, jobTitle: true, avatarUrl: true } } } } } }),
     projectFinancials([p.id]).then((m) => m.get(p.id)!),
     issueStats(ctx, [p.id]),
     prisma.milestone.findMany({ where: { projectId: p.id }, orderBy: { dueDate: "asc" } }),
@@ -23,15 +24,15 @@ export default async function ProjectOverview({ params }: { params: Promise<{ ke
     prisma.statusReport.findMany({ where: { projectId: p.id }, orderBy: { createdAt: "desc" }, take: 3 }),
     prisma.projectDependency.findMany({ where: { OR: [{ fromId: p.id }, { toId: p.id }] }, include: { from: { select: { key: true, name: true } }, to: { select: { key: true, name: true } } } }),
     prisma.lifecycleStage.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: { sortOrder: "asc" } }),
+    prisma.version.findMany({ where: { projectId: p.id }, orderBy: [{ releaseDate: "asc" }, { name: "asc" }], include: { issues: { where: { deletedAt: null }, select: { status: { select: { category: true } } } } } }),
+    prisma.strategicObjective.findMany({ where: { workspaceId: ctx.workspaceId }, select: { id: true, code: true, title: true }, orderBy: { code: "asc" } }),
   ]);
   const users = Object.fromEntries((await prisma.user.findMany({ where: { id: { in: [...new Set([...activity.map((a) => a.userId), p.managerId ?? ""])] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
-  const now = new Date(); const tz = ctx.workspace.timezone; const cur = p.currency;
-  const overdueMs = milestones.filter((m) => !m.completedAt && m.dueDate < now);
-  const upcoming = milestones.filter((m) => !m.completedAt && m.dueDate >= now).slice(0, 5);
+  const tz = ctx.workspace.timezone; const cur = p.currency;
   const showFin = can(ctx, "finance:view") || canManageProject(ctx, p);
   return (
     <div className="space-y-4">
-      <ProjectActions project={{ id: p.id, key: p.key, name: p.name, description: p.description, health: p.health, status: p.status, progress: p.progress, lifecycleStageId: p.lifecycleStageId, plannedEndDate: p.plannedEndDate?.toISOString().slice(0, 10) ?? "", startDate: p.startDate?.toISOString().slice(0, 10) ?? "", archived: !!p.archivedAt }}
+      <ProjectActions project={{ id: p.id, key: p.key, name: p.name, description: p.description, health: p.health, status: p.status, progress: p.progress, lifecycleStageId: p.lifecycleStageId, plannedEndDate: p.plannedEndDate?.toISOString().slice(0, 10) ?? "", startDate: p.startDate?.toISOString().slice(0, 10) ?? "", archived: !!p.archivedAt, objectiveIds: full.objectives.map((o) => o.objectiveId) }} objectives={objectives}
         stages={stages.map((s) => ({ id: s.id, name: s.name, requiresApproval: s.requiresApproval }))} canEdit={canManageProject(ctx, p) && !p.archivedAt} canArchive={can(ctx, "project:archive")} />
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-4">
         <Stat label="Progress" value={`${p.progress}%`} sub={<Progress value={p.progress} />} />
@@ -57,19 +58,14 @@ export default async function ProjectOverview({ params }: { params: Promise<{ ke
         <Card title="Issues by status"><Donut data={stats.byStatus} /></Card>
       </div>
       <div className="grid lg:grid-cols-3 gap-4">
-        <Card title="Milestones" pad={false}>
-          {overdueMs.length > 0 && <div className="px-4 pb-2 text-xs text-[#ff3b30]">{overdueMs.length} overdue</div>}
-          {milestones.length === 0 ? <Empty title="No milestones" /> : <ul>{[...overdueMs, ...upcoming].slice(0, 7).map((m) => {
-            const slip = m.baselineDate ? Math.round((m.dueDate.getTime() - m.baselineDate.getTime()) / 86400000) : 0;
-            return <li key={m.id} className="px-4 py-2 border-t border-line text-sm flex items-center gap-2"><span className="flex-1 truncate">{m.name}</span>{slip > 0 && <Chip color="#ff9f0a">+{slip}d slip</Chip>}<span className={m.dueDate < now ? "text-xs text-[#ff3b30]" : "text-xs muted"}>{date(m.dueDate, tz)}</span></li>;
-          })}</ul>}
-        </Card>
+        <MilestonesCard projectId={p.id} canEdit={can(ctx, "plan:edit") && canManageProject(ctx, p) && !p.archivedAt} milestones={JSON.parse(JSON.stringify(milestones))} />
         <Card title="Top risks & issues" pad={false} action={<Link href={`/projects/${p.key}/raid`} className="text-xs text-accent">RAID log</Link>}>
           {risks.length + raid.length === 0 ? <Empty title="Nothing open" /> : <ul>
             {risks.map((r) => <li key={r.id} className="px-4 py-2 border-t border-line text-sm flex items-center gap-2"><Chip color={riskBand(r.score).color}>R{r.number} · {r.score}</Chip><span className="truncate">{r.title}</span></li>)}
             {raid.map((r) => <li key={r.id} className="px-4 py-2 border-t border-line text-sm flex items-center gap-2"><Chip color="#ff453a">Issue</Chip><span className="truncate">{r.title}</span></li>)}
           </ul>}
         </Card>
+        <VersionsCard projectId={p.id} canEdit={can(ctx, "agile:manage") && !p.archivedAt} versions={versions.map((v) => ({ id: v.id, name: v.name, releaseDate: v.releaseDate?.toISOString() ?? null, released: !!v.released, total: v.issues.length, done: v.issues.filter((i) => i.status.category === "DONE").length }))} />
         <Card title="Dependencies" pad={false}>
           {deps.length === 0 ? <Empty title="No cross-project dependencies" /> : <ul>{deps.map((d) => <li key={d.id} className="px-4 py-2 border-t border-line text-sm"><div className="flex items-center gap-2"><span className="font-medium">{d.from.key}</span>→<span className="font-medium">{d.to.key}</span><Chip color={d.status === "AT_RISK" ? "#ff9f0a" : "#8e8e93"}>{d.status}</Chip></div><div className="text-xs muted truncate">{d.description}</div></li>)}</ul>}
         </Card>
@@ -77,7 +73,7 @@ export default async function ProjectOverview({ params }: { params: Promise<{ ke
       <div className="grid lg:grid-cols-3 gap-4">
         <Card title="Team & allocation" pad={false}>
           <ul>{full.members.map((m) => { const a = allocations.filter((x) => x.resource.userId === m.user.id).reduce((s, x) => s + x.percent, 0);
-            return <li key={m.id} className="px-4 py-2 border-t border-line text-sm flex items-center gap-2"><Avatar name={m.user.name} size={22} /><span className="flex-1 truncate">{m.user.name}<span className="muted text-xs"> · {m.projectRole}</span></span>{a > 0 && <span className="text-xs muted">{a}%</span>}</li>; })}
+            return <li key={m.id} className="px-4 py-2 border-t border-line text-sm flex items-center gap-2"><Avatar name={m.user.name} src={m.user.avatarUrl} size={22} /><span className="flex-1 truncate">{m.user.name}<span className="muted text-xs"> · {m.projectRole}</span></span>{a > 0 && <span className="text-xs muted">{a}%</span>}</li>; })}
             {allocations.filter((a) => !a.resource.userId).map((a) => <li key={a.id} className="px-4 py-2 border-t border-line text-sm flex items-center gap-2"><Avatar name={a.resource.name} size={22} /><span className="flex-1 truncate">{a.resource.name}<span className="muted text-xs"> · {a.role}</span></span><span className="text-xs muted">{a.percent}%</span></li>)}</ul>
         </Card>
         <Card title="Status reports" pad={false}>

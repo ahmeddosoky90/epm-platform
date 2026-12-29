@@ -6,6 +6,7 @@ import { canManageProject } from "@/lib/services/access";
 import { Card, Stat } from "@/components/ui/bits";
 import { Bars, Lines } from "@/components/charts/charts";
 import { BudgetSheet } from "@/components/finance/budget-sheet";
+import { D } from "@/lib/calc/money";
 import { money, num } from "@/lib/format";
 
 export default async function ProjectFinance({ params }: { params: Promise<{ key: string }> }) {
@@ -24,8 +25,10 @@ export default async function ProjectFinance({ params }: { params: Promise<{ key
   const byCat = Object.values(lines.reduce<Record<string, { name: string; approved: number; forecast: number; actual: number }>>((a, l) => { a[l.category] ??= { name: l.category, approved: 0, forecast: 0, actual: 0 }; a[l.category].approved += Number(l.approved); a[l.category].forecast += Number(l.forecast); return a; }, {}));
   for (const t of tx.filter((t) => t.kind === "ACTUAL")) { const b = byCat.find((x) => x.name === t.category); if (b) b.actual += Number(t.amountBase); else byCat.push({ name: t.category, approved: 0, forecast: 0, actual: Number(t.amountBase) }); }
   const canEdit = can(ctx, "finance:edit") && (can(ctx, "project:view_all") || canManageProject(ctx, p)) && !p.archivedAt;
+  const sheet = lines.reduce((a, l) => a.plus(l.approved), D(0)); const gap = sheet.minus(p.approvedBudget);
   return (
     <div className="space-y-4">
+      {lines.length > 0 && !gap.isZero() && <div role="alert" className="card p-3 text-sm border-[#ff9f0a]/50 bg-[#ff9f0a]/10">The approved lines in the budget sheet total {money(sheet, c)}, but the approved project budget is {money(p.approvedBudget, c)}. They differ by {money(gap.abs(), c)}. {gap.isNegative() ? "Allocate the rest in the budget sheet." : "The sheet exceeds the approved budget. Raise a change request or correct the lines."}</div>}
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         <Stat label="Approved budget" value={M(fin.approved)} />
         <Stat label="Actual" value={M(fin.actual)} sub={`${fin.burnPercent}% consumed`} />

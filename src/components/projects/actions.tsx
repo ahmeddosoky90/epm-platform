@@ -5,11 +5,12 @@ import { Modal, Confirm } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/client";
 
-type P = { id: string; key: string; name: string; description: string | null; health: string; status: string; progress: number; lifecycleStageId: string | null; plannedEndDate: string; startDate: string; archived: boolean };
+type P = { id: string; key: string; name: string; description: string | null; health: string; status: string; progress: number; lifecycleStageId: string | null; plannedEndDate: string; startDate: string; archived: boolean; objectiveIds: string[] };
 
-export function ProjectActions({ project, stages, canEdit, canArchive }: { project: P; stages: { id: string; name: string; requiresApproval: boolean }[]; canEdit: boolean; canArchive: boolean }) {
+export function ProjectActions({ project, objectives, stages, canEdit, canArchive }: { project: P; objectives: { id: string; code: string; title: string }[]; stages: { id: string; name: string; requiresApproval: boolean }[]; canEdit: boolean; canArchive: boolean }) {
   const [mode, setMode] = useState<null | "edit" | "report" | "archive">(null);
   const [f, setF] = useState<Record<string, string | number>>({ ...project, description: project.description ?? "" } as unknown as Record<string, string | number>);
+  const [objs, setObjs] = useState<string[]>(project.objectiveIds);
   const [r, setR] = useState({ health: project.health, summary: "", achievements: "", nextSteps: "" });
   const [busy, setBusy] = useState(false); const toast = useToast(); const router = useRouter();
   const run = async (fn: () => Promise<unknown>, msg: string) => { setBusy(true); try { await fn(); toast.ok(msg); setMode(null); router.refresh(); } catch (e) { toast.err(e); } finally { setBusy(false); } };
@@ -20,7 +21,7 @@ export function ProjectActions({ project, stages, canEdit, canArchive }: { proje
       {canEdit && <button className="btn-secondary btn-sm" onClick={() => setMode("edit")}>Edit project</button>}
       {canArchive && <button className="btn-secondary btn-sm" onClick={() => setMode("archive")}>{project.archived ? "Restore" : "Archive"}</button>}
       <Modal open={mode === "edit"} onClose={() => setMode(null)} title={`Edit ${project.key}`} wide>
-        <form className="grid grid-cols-2 gap-4" onSubmit={(e) => { e.preventDefault(); run(() => apiFetch(`/api/projects/${project.id}`, { method: "PATCH", json: { name: f.name, description: f.description, health: f.health, status: f.status, progress: Number(f.progress), lifecycleStageId: f.lifecycleStageId || undefined, startDate: f.startDate || null, plannedEndDate: f.plannedEndDate || null } }), "Project updated"); }}>
+        <form className="grid grid-cols-2 gap-4" onSubmit={(e) => { e.preventDefault(); run(() => apiFetch(`/api/projects/${project.id}`, { method: "PATCH", json: { name: f.name, description: f.description, health: f.health, status: f.status, progress: Number(f.progress), lifecycleStageId: f.lifecycleStageId || undefined, startDate: f.startDate || null, plannedEndDate: f.plannedEndDate || null, objectiveIds: objs } }), "Project updated"); }}>
           <div className="col-span-2"><label className="label">Name</label><input className="input" value={f.name as string} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
           <div className="col-span-2"><label className="label">Description</label><textarea className="input" rows={3} value={f.description as string} onChange={(e) => setF({ ...f, description: e.target.value })} /></div>
           <div><label className="label">Status</label><select className="input" value={f.status as string} onChange={(e) => setF({ ...f, status: e.target.value })}>{["PROPOSED", "ACTIVE", "ON_HOLD", "COMPLETED", "CANCELLED"].map((s) => <option key={s}>{s}</option>)}</select></div>
@@ -29,6 +30,7 @@ export function ProjectActions({ project, stages, canEdit, canArchive }: { proje
           <div><label className="label">Progress %</label><input type="number" min={0} max={100} className="input" value={f.progress} onChange={(e) => setF({ ...f, progress: e.target.value })} /></div>
           <div><label className="label">Start</label><input type="date" className="input" value={f.startDate as string} onChange={(e) => setF({ ...f, startDate: e.target.value })} /></div>
           <div><label className="label">Planned end</label><input type="date" className="input" value={f.plannedEndDate as string} onChange={(e) => setF({ ...f, plannedEndDate: e.target.value })} /></div>
+          {objectives.length > 0 && <fieldset className="col-span-2"><legend className="label">Strategic objectives</legend><div className="flex flex-wrap gap-2">{objectives.map((o) => <label key={o.id} className="chip !h-7 bg-black/5 dark:bg-white/10 cursor-pointer" title={o.title}><input type="checkbox" className="me-1" checked={objs.includes(o.id)} onChange={(e) => setObjs(e.target.checked ? [...objs, o.id] : objs.filter((x) => x !== o.id))} />{o.code}</label>)}</div></fieldset>}
           <div className="col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setMode(null)}>Cancel</button><button className="btn-primary" disabled={busy}>Save</button></div>
         </form>
       </Modal>

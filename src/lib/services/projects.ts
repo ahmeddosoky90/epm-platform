@@ -46,6 +46,7 @@ export const projectUpdateSchema = patchOf(projectCreateSchema.omit({ key: true,
   actualStartDate: optDate,
   actualEndDate: optDate,
   lifecycleStageId: z.string().uuid().optional(),
+  objectiveIds: z.array(z.string().uuid()).max(20).optional(),
 });
 
 async function uniqueKey(tx: Tx, workspaceId: string, base: string) {
@@ -151,9 +152,15 @@ export async function updateProject(ctx: Ctx, idOrKey: string, patch: z.infer<ty
       const portfolioId = await checkRefs(tx, ctx.workspaceId, { portfolioId: patch.portfolioId ?? (patch.programId ? undefined : p.portfolioId), programId, managerId: patch.managerId });
       if (patch.portfolioId !== undefined || patch.programId !== undefined) patch = { ...patch, portfolioId: patch.portfolioId === null && !programId ? null : portfolioId };
     }
+    const { objectiveIds, ...fields } = patch;
+    if (objectiveIds) {
+      if ((await tx.strategicObjective.count({ where: { id: { in: objectiveIds }, workspaceId: ctx.workspaceId } })) !== new Set(objectiveIds).size) throw badRequest("Unknown strategic objective");
+      await tx.projectObjective.deleteMany({ where: { projectId: p.id } });
+      await tx.projectObjective.createMany({ data: [...new Set(objectiveIds)].map((objectiveId) => ({ projectId: p.id, objectiveId })) });
+    }
     const before: Record<string, unknown> = {};
-    for (const k of Object.keys(patch)) before[k] = (p as Record<string, unknown>)[k];
-    const u = await tx.project.update({ where: { id: p.id }, data: patch });
+    for (const k of Object.keys(fields)) before[k] = (p as Record<string, unknown>)[k];
+    const u = await tx.project.update({ where: { id: p.id }, data: fields });
     if (patch.managerId) await tx.projectMember.upsert({ where: { projectId_userId: { projectId: p.id, userId: patch.managerId } }, create: { projectId: p.id, userId: patch.managerId, projectRole: "Manager" }, update: { projectRole: "Manager" } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: touchesMoney ? "project.financials_updated" : "project.updated", entityType: "Project", entityId: p.id, before, after: patch, ip: ctx.ip }, tx);
     return u;

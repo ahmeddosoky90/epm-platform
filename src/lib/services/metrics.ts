@@ -33,8 +33,9 @@ export async function projectFinancials(projectIds: string[]) {
 }
 
 export async function portfolioSummary(ctx: Ctx, filter: Prisma.ProjectWhereInput = {}) {
-  const projects = await prisma.project.findMany({ where: { AND: [liveProjectScope(ctx), filter] }, include: { portfolio: { select: { name: true } }, program: { select: { name: true } }, objectives: { include: { objective: true } } } });
-  const live = projects;
+  const projects = await prisma.project.findMany({ where: { AND: [projectScope(ctx), filter] }, include: { portfolio: { select: { name: true } }, program: { select: { name: true } }, objectives: { include: { objective: true } } } });
+  // Completed projects stay in portfolio totals after they are archived
+  const live = projects.filter((p) => !p.archivedAt || p.status === "COMPLETED");
   const fin = await projectFinancials(live.map((p) => p.id));
   const now = new Date();
   const delayed = (p: (typeof projects)[number]) => p.status === "ACTIVE" && p.plannedEndDate && p.plannedEndDate < now;

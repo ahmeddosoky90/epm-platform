@@ -7,16 +7,17 @@ import { TeamEditor } from "@/components/projects/team";
 export default async function TeamPage({ params }: { params: Promise<{ key: string }> }) {
   const ctx = await requireCtx();
   const p = await loadProject(ctx, (await params).key, { allowArchived: true });
-  const [members, wsMembers, allocations] = await Promise.all([
-    prisma.projectMember.findMany({ where: { projectId: p.id }, include: { user: { select: { id: true, name: true, email: true } } } }),
+  const [members, wsMembers, allocations, teams] = await Promise.all([
+    prisma.projectMember.findMany({ where: { projectId: p.id }, include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } } }),
     prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, user: { isActive: true } }, include: { user: { select: { id: true, name: true } }, role: { select: { name: true } } } }),
     prisma.resourceAllocation.findMany({ where: { projectId: p.id }, include: { resource: { select: { name: true, jobTitle: true } } }, orderBy: { startDate: "asc" } }),
+    prisma.team.findMany({ where: { workspaceId: ctx.workspaceId, members: { some: {} } }, select: { id: true, name: true, _count: { select: { members: true } } }, orderBy: { name: "asc" } }),
   ]);
   const roleOf = new Map(wsMembers.map((m) => [m.userId, m.role.name]));
   const memberIds = new Set(members.map((m) => m.userId));
   return (<>
-    <TeamEditor projectKey={p.key} managerId={p.managerId} canEdit={canManageProject(ctx, p) && !p.archivedAt}
-      members={members.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, projectRole: m.projectRole, workspaceRole: roleOf.get(m.userId) ?? "—" })).sort((a, b) => a.name.localeCompare(b.name))}
+    <TeamEditor projectKey={p.key} managerId={p.managerId} teams={teams.map((t) => ({ id: t.id, name: `${t.name} (${t._count.members})` }))} canEdit={canManageProject(ctx, p) && !p.archivedAt}
+      members={members.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, avatarUrl: m.user.avatarUrl, projectRole: m.projectRole, workspaceRole: roleOf.get(m.userId) ?? "—" })).sort((a, b) => a.name.localeCompare(b.name))}
       candidates={wsMembers.filter((m) => !memberIds.has(m.userId)).map((m) => m.user).sort((a, b) => a.name.localeCompare(b.name))} />
     <Card title="Resource allocations" className="mt-6" pad={false}>
       {allocations.length ? <table className="table"><thead><tr><th>Resource</th><th>Role</th><th>Allocation</th><th>From</th><th>To</th><th className="text-end">Planned h</th><th className="text-end">Actual h</th></tr></thead>

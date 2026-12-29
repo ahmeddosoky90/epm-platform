@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/auth";
 import { agileReports } from "@/lib/services/agile-reports";
+import { PrintButton } from "@/components/ui/print-button";
 import { Card, Stat, Chip, Empty } from "@/components/ui/bits";
 import { Lines, Bars, Combo } from "@/components/charts/charts";
 
@@ -11,7 +12,7 @@ export default async function ProjectReports({ params, searchParams }: { params:
   const burnup = r.burn.map((b) => ({ date: b.date.slice(5), scope: b.scope, completed: b.completed }));
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 flex-wrap"><span className="text-sm muted">Sprint:</span>{r.sprints.length === 0 ? <span className="text-sm muted">No started sprints yet</span> : r.sprints.map((s) => <Link key={s.id} href={`?sprint=${s.id}`} className={`btn-sm ${s.id === r.sprint?.id ? "btn-primary" : "btn-secondary"}`}>{s.name}</Link>)}</div>
+      <div className="flex items-center gap-2 flex-wrap"><span className="text-sm muted">Sprint:</span>{r.sprints.length === 0 ? <span className="text-sm muted">No started sprints yet</span> : r.sprints.map((s) => <Link key={s.id} href={`?sprint=${s.id}`} className={`btn-sm ${s.id === r.sprint?.id ? "btn-primary" : "btn-secondary"}`}>{s.name}</Link>)}<span className="flex-1" /><PrintButton /></div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Stat label="Average velocity" value={`${r.velocity.average} pts`} sub={`${r.velocity.sprints.length} closed sprints`} />
         <Stat label="Avg cycle time" value={r.avgCycle != null ? `${r.avgCycle} d` : "—"} sub="In progress → done, 90 days" />

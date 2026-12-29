@@ -4,12 +4,14 @@ import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/client";
+import { CustomFieldInput, fieldsFor, type FieldDef } from "./custom-fields";
 
-type Meta = { issueTypes: { id: string; name: string; level: number }[]; members: { id: string; name: string }[]; projects: { id: string; key: string; name: string }[]; sprints: { id: string; name: string }[]; epics: { id: string; key: string; summary: string }[] };
+type Meta = { issueTypes: { id: string; name: string; level: number }[]; members: { id: string; name: string }[]; projects: { id: string; key: string; name: string }[]; sprints: { id: string; name: string }[]; epics: { id: string; key: string; summary: string }[]; customFields: FieldDef[] };
 
 export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated }: { open: boolean; onClose: () => void; projectId?: string; defaults?: Record<string, unknown>; onCreated?: () => void }) {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [f, setF] = useState<Record<string, unknown>>({ priority: "Medium" });
+  const [cf, setCf] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const toast = useToast(); const router = useRouter();
@@ -24,6 +26,7 @@ export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated
   }, [open, pid]);
   const set = (k: string, v: unknown) => { setF((x) => ({ ...x, [k]: v })); setDirty(true); };
   const typeName = meta?.issueTypes.find((t) => t.id === f.typeId)?.name;
+  const extra = fieldsFor(meta?.customFields ?? [], f.typeId as string);
   const submit = async () => {
     setBusy(true);
     try {
@@ -34,9 +37,10 @@ export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated
         labels: f.labels ? String(f.labels).split(",").map((s) => s.trim()).filter(Boolean) : [],
         severity: typeName === "Bug" ? (f.severity || null) : null, isShowStopper: !!f.isShowStopper,
         originalEstimateMin: f.estimateH ? Math.round(Number(f.estimateH) * 60) : null,
+        customFields: Object.fromEntries(extra.filter((x) => cf[x.key] != null).map((x) => [x.key, cf[x.key]])),
       };
       const issue = await apiFetch<{ key: string }>(`/api/projects/${pid}/issues`, { method: "POST", json: payload });
-      toast.ok(`${issue.key} created`); setDirty(false); setF({ priority: "Medium", projectId: pid, typeId: f.typeId }); onClose();
+      toast.ok(`${issue.key} created`); setDirty(false); setF({ priority: "Medium", projectId: pid, typeId: f.typeId }); setCf({}); onClose();
       onCreated?.(); router.refresh();
     } catch (e) { toast.err(e); } finally { setBusy(false); }
   };
@@ -67,6 +71,7 @@ export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated
           <div><label className="label" htmlFor="ci-due">Due date</label><input id="ci-due" type="date" className="input" value={(f.dueDate as string) ?? ""} onChange={(e) => set("dueDate", e.target.value)} /></div>
           <div><label className="label" htmlFor="ci-l">Labels (comma separated)</label><input id="ci-l" className="input" value={(f.labels as string) ?? ""} onChange={(e) => set("labels", e.target.value)} /></div>
           {typeName === "Bug" && <div><label className="label" htmlFor="ci-sev">Severity</label><select id="ci-sev" className="input" value={(f.severity as string) ?? ""} onChange={(e) => set("severity", e.target.value)}><option value="">—</option>{["S1", "S2", "S3", "S4"].map((s) => <option key={s}>{s}</option>)}</select></div>}
+          {extra.map((x) => <div key={x.key}><label className="label" htmlFor={`ci-cf-${x.key}`}>{x.name}{x.required && " *"}</label><CustomFieldInput id={`ci-cf-${x.key}`} f={x} value={cf[x.key]} members={meta.members} required live onChange={(v) => { setCf((y) => ({ ...y, [x.key]: v })); setDirty(true); }} /></div>)}
           <label className="flex items-center gap-2 text-sm col-span-2"><input type="checkbox" checked={!!f.isShowStopper} onChange={(e) => set("isShowStopper", e.target.checked)} />Show-stopper (blocks release / go-live)</label>
           <div className="col-span-2 flex justify-end gap-2 pt-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.summary}>{busy ? "Creating…" : "Create"}</button></div>
         </form>

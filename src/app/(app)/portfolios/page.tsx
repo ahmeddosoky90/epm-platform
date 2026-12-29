@@ -2,7 +2,9 @@ import Link from "next/link";
 import { requireCtx, can, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { portfolioSummary } from "@/lib/services/metrics";
-import { PageHeader, Stat, Card, Progress } from "@/components/ui/bits";
+import { projectScope } from "@/lib/services/access";
+import { ConfigTable } from "@/components/admin/config-table";
+import { PageHeader, Stat, Card, Progress, Empty } from "@/components/ui/bits";
 import { Donut, Bars } from "@/components/charts/charts";
 import { CreateSimple } from "@/components/portfolio/create-simple";
 import { money } from "@/lib/format";
@@ -10,7 +12,8 @@ import { money } from "@/lib/format";
 export const metadata = { title: "Portfolios" };
 export default async function Portfolios() {
   const ctx = await requireCtx(); pagePermission(ctx, "portfolio:view");
-  const [s, portfolios] = await Promise.all([portfolioSummary(ctx), prisma.portfolio.findMany({ where: { workspaceId: ctx.workspaceId }, include: { programs: true } })]);
+  const [s, portfolios, objectives] = await Promise.all([portfolioSummary(ctx), prisma.portfolio.findMany({ where: { workspaceId: ctx.workspaceId }, include: { programs: true } }), prisma.strategicObjective.findMany({ where: { workspaceId: ctx.workspaceId }, include: { projects: { where: { project: projectScope(ctx) }, select: { project: { select: { key: true } } } } }, orderBy: { code: "asc" } })]);
+  const goals = objectives.map((o) => ({ id: o.id, code: o.code, title: o.title, description: o.description, targetDate: o.targetDate?.toISOString() ?? null, projects: o.projects.map((p) => p.project.key).join(", ") }));
   const c = ctx.workspace.currency; const fin = can(ctx, "finance:view");
   return (<>
     <PageHeader title="Portfolios" subtitle="Enterprise portfolio overview from live project data" actions={can(ctx, "portfolio:manage") && <CreateSimple kind="portfolio" />} />
@@ -31,5 +34,8 @@ export default async function Portfolios() {
       <Card title="Projects by business unit"><Bars data={s.byBU} bars={[{ key: "value", label: "Projects" }]} horizontal /></Card>
       <Card title="Projects by methodology"><Donut data={s.byMethodology} /></Card>
     </div>
+    <div className="mt-6">{can(ctx, "portfolio:manage")
+      ? <ConfigTable entity="objective" title="Strategic objectives" note="Link projects to objectives with Edit project on the project page." rows={goals} fields={[{ key: "code", label: "Code", required: true }, { key: "title", label: "Title", required: true }, { key: "description", label: "Description" }, { key: "targetDate", label: "Target date", type: "date" }, { key: "projects", label: "Projects", readOnly: true }]} />
+      : <Card title="Strategic objectives" pad={false}>{goals.length ? <table className="table"><thead><tr><th>Code</th><th>Title</th><th>Target date</th><th>Projects</th></tr></thead><tbody>{goals.map((o) => <tr key={o.id}><td>{o.code}</td><td>{o.title}</td><td className="text-xs">{o.targetDate?.slice(0, 10) ?? "—"}</td><td className="text-xs">{o.projects || "—"}</td></tr>)}</tbody></table> : <Empty title="No strategic objectives yet" />}</Card>}</div>
   </>);
 }

@@ -9,6 +9,7 @@ import { Chip, Stat, Card, Empty } from "@/components/ui/bits";
 import { riskBand } from "@/lib/calc/risk";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+const TABS = { RISK: "Risks", ISSUE: "Issues", ASSUMPTION: "Assumptions", DEPENDENCY: "Dependencies", ACTION: "Actions" } as const;
 export function RaidView({ data, canEdit }: { data: any; canEdit: boolean }) {
   const [tab, setTab] = useState<"RISK" | "ISSUE" | "ASSUMPTION" | "DEPENDENCY" | "ACTION">("RISK");
   const [edit, setEdit] = useState<any | null>(null); const toast = useToast(); const router = useRouter();
@@ -36,7 +37,7 @@ export function RaidView({ data, canEdit }: { data: any; canEdit: boolean }) {
           </div><p className="text-xs muted mt-2">Score = probability × impact (1–5 each).</p>
         </Card>
         <div>
-          <div className="flex items-center gap-2 mb-3"><div className="inline-flex gap-1 p-1 rounded-full bg-black/[0.05]">{(["RISK", "ISSUE", "ASSUMPTION", "DEPENDENCY", "ACTION"] as const).map((t) => <button key={t} className={`tab ${tab === t ? "tab-active" : ""}`} onClick={() => setTab(t)}>{t[0] + t.slice(1).toLowerCase()}s</button>)}</div>
+          <div className="flex items-center gap-2 mb-3"><div className="inline-flex gap-1 p-1 rounded-full bg-black/[0.05]">{(["RISK", "ISSUE", "ASSUMPTION", "DEPENDENCY", "ACTION"] as const).map((t) => <button key={t} className={`tab ${tab === t ? "tab-active" : ""}`} onClick={() => setTab(t)}>{TABS[t]}</button>)}</div>
             <span className="flex-1" />{canEdit && <button className="btn-primary btn-sm" onClick={() => setEdit(tab === "RISK" ? { probability: 3, impact: 3, response: "MITIGATE", category: "Delivery", status: "OPEN" } : { status: "OPEN" })}><Plus className="h-4 w-4" />Add</button>}</div>
           <div className="card overflow-x-auto">{rows.length === 0 ? <Empty title="Nothing logged" /> : <table className="table"><thead><tr>{tab === "RISK" ? <><th>#</th><th>Risk</th><th>Category</th><th>P×I</th><th>Score</th><th>Response</th><th>Owner</th><th>Target</th><th>Status</th></> : <><th>Title</th><th>Owner</th>{tab === "ISSUE" && <th>Severity</th>}<th>Due</th><th>Status</th>{tab === "DEPENDENCY" && <th>External</th>}{tab === "ISSUE" && <th>Escalated</th>}<th>Impact</th></>}</tr></thead>
             <tbody>{rows.map((r: any) => <tr key={r.id} className={canEdit ? "cursor-pointer" : ""} onClick={() => canEdit && setEdit({ ...r })}>{tab === "RISK" ? <><td>R{r.number}</td><td className="max-w-[300px] truncate">{r.title}</td><td>{r.category}</td><td>{r.probability}×{r.impact}</td><td><Chip color={riskBand(r.score).color}>{r.score} {riskBand(r.score).label}</Chip></td><td className="text-xs">{r.response}</td><td className="text-xs">{owner(r.ownerId)}</td><td className={`text-xs ${r.targetDate && new Date(r.targetDate) < new Date() && r.status !== "CLOSED" ? "text-[#ff3b30]" : ""}`}>{r.targetDate?.slice(0, 10) ?? "—"}</td><td><Chip color={r.status === "CLOSED" ? "#8e8e93" : "#0a84ff"}>{r.status}</Chip></td></>

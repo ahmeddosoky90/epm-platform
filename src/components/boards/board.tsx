@@ -12,7 +12,7 @@ import { ProjectCreateButton } from "@/components/issues/project-create-button";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Card = any;
-type Data = { board: { id: string; name: string; kind: string; swimlane: string; projectId: string; columns: { id: string; name: string; wipLimit: number | null; statusIds: string[] }[] }; activeSprint: { name: string; goal: string | null; endDate: string } | null; issues: Card[] };
+type Data = { board: { id: string; name: string; kind: string; swimlane: string; projectId: string; columns: { id: string; name: string; wipLimit: number | null; statusIds: string[] }[] }; activeSprint: { name: string; goal: string | null; endDate: string } | null; issues: Card[]; hidden: { id: string; name: string; count: number }[] };
 
 export function BoardView({ boardId, meId, canManage, canCreate, statuses }: { boardId: string; meId: string; canManage: boolean; canCreate: boolean; statuses: { id: string; name: string }[] }) {
   const [d, setD] = useState<Data | null>(null); const toast = useToast();
@@ -55,6 +55,7 @@ export function BoardView({ boardId, meId, canManage, canCreate, statuses }: { b
         {canManage && <button className="btn-secondary btn-sm" onClick={() => setConfig(true)}><Settings2 className="h-4 w-4" />Configure</button>}
         {canCreate && <ProjectCreateButton projectId={d.board.projectId} onCreated={load} />}
       </div>
+      {d.hidden.length > 0 && <div role="alert" className="card p-3 mb-4 text-sm border-[#ff9f0a]/50 bg-[#ff9f0a]/10">Some issues are not on this board, because no column shows their status: {d.hidden.map((h) => `${h.name} (${h.count})`).join(", ")}. {canManage ? <button className="text-accent" onClick={() => setConfig(true)}>Add them to a column</button> : "Ask a board manager to add them to a column."}</div>}
       <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={(e) => setDragging(d.issues.find((i) => i.key === e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
         <div className="overflow-x-auto pb-4">
           <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${d.board.columns.length}, minmax(240px, 1fr))` }}>
@@ -98,7 +99,7 @@ function CardBox({ i, layout, overlay }: { i: Card; layout: Record<string, boole
         <span className="flex-1" />
         <span className="h-2 w-2 rounded-full" style={{ background: PRIORITY_COLOR[i.priority] }} title={i.priority} />
         {layout.points && i.storyPoints != null && <span className="chip bg-black/5 text-ink-2">{Number(i.storyPoints)}</span>}
-        <Avatar name={i.assignee?.name} size={20} />
+        <Avatar name={i.assignee?.name} src={i.assignee?.avatarUrl} size={20} />
       </div>
     </div>
   );

@@ -16,8 +16,10 @@ export function Health({ h }: { h: string }) { const x = HEALTH[h] ?? HEALTH.GRE
 export function Priority({ p }: { p: string }) { return <span className="inline-flex items-center gap-1.5 text-xs"><Dot color={PRIORITY_COLOR[p] ?? "#8e8e93"} />{p}</span>; }
 export function StatusPill({ name, color }: { name: string; color: string }) { return <Chip color={color}>{name}</Chip>; }
 
-export function Avatar({ name, size = 24 }: { name?: string | null; size?: number }) {
+export function Avatar({ name, size = 24, src }: { name?: string | null; size?: number; src?: string | null }) {
   if (!name) return <span className="inline-flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 text-ink-3 text-[10px]" style={{ width: size, height: size }}>—</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  if (src) return <img src={src} alt={name} title={name} width={size} height={size} className="rounded-full object-cover shrink-0" style={{ width: size, height: size }} />;
   const initials = name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   const hue = [...name].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
   return <span title={name} className="inline-flex items-center justify-center rounded-full text-white font-semibold shrink-0" style={{ width: size, height: size, fontSize: size * 0.4, background: `linear-gradient(135deg, hsl(${hue} 70% 58%), hsl(${(hue + 40) % 360} 70% 48%))` }}>{initials}</span>;

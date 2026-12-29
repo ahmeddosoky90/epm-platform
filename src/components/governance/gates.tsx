@@ -10,7 +10,7 @@ import { dateTime, date } from "@/lib/format";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const COLOR: Record<string, string> = { APPROVED: "#34c759", IN_REVIEW: "#0a84ff", REJECTED: "#ff3b30", NOT_STARTED: "#8e8e93" };
-export function GateList({ gates, canEdit, myRole, isSuper, canApprove, members, tz }: { gates: any[]; canEdit: boolean; myRole: string; isSuper: boolean; canApprove: boolean; members: { id: string; name: string }[]; tz: string }) {
+export function GateList({ gates, canEdit, canApprove, members, tz }: { gates: any[]; canEdit: boolean; canApprove: boolean; members: { id: string; name: string }[]; tz: string }) {
   const toast = useToast(); const router = useRouter(); const [busy, setBusy] = useState(false);
   const call = async (id: string, json: Record<string, unknown>, msg: string) => { setBusy(true); try { await apiFetch(`/api/gates/${id}`, { method: "PATCH", json }); toast.ok(msg); router.refresh(); } catch (e) { toast.err(e); } finally { setBusy(false); } };
   return (
@@ -31,7 +31,8 @@ export function GateList({ gates, canEdit, myRole, isSuper, canApprove, members,
                   {canEdit && (g.status === "NOT_STARTED" || g.status === "REJECTED") && <button className="btn-primary btn-sm mt-2" disabled={busy} onClick={() => call(g.id, { submit: true }, "Submitted for approval")}>{g.status === "REJECTED" ? "Resubmit" : "Submit for approval"}</button>}</div>
                 <div>{g.approvals.length === 0 ? <p className="text-xs muted">Approvers: {g.stage.approverRoles.map((r: string) => r.replace(/_/g, " ").toLowerCase()).join(" → ")} (sequential)</p> :
                   <ul className="space-y-2">{g.approvals.map((a: any) => <li key={a.id} className="text-sm flex items-start gap-2"><span className="chip bg-black/5 text-ink-2 shrink-0">{a.step}</span><div className="flex-1"><div><span className="capitalize">{a.approverRole.replace(/_/g, " ").toLowerCase()}</span> · <Chip color={COLOR[a.decision === "PENDING" ? "NOT_STARTED" : a.decision]}>{a.decision}</Chip>{a.approver && <span className="muted text-xs"> {a.approver.name}{a.decidedAt && `, ${dateTime(a.decidedAt, tz)}`}</span>}{a.delegatedFromId && <span className="text-xs muted"> (delegated)</span>}</div>{a.comment && <div className="text-xs muted mt-0.5">“{a.comment}”</div>}
-                    {current?.id === a.id && canApprove && (isSuper || a.approverRole === myRole) && <div className="mt-2"><ApprovalActions approvalId={a.id} members={members} /></div>}</div></li>)}</ul>}
+                    {current?.id === a.id && canApprove && a.mine && <div className="mt-2"><ApprovalActions approvalId={a.id} members={members} /></div>}</div></li>)}</ul>}
+                  {g.previous.length > 0 && <details className="mt-3 text-xs"><summary className="cursor-pointer text-accent">Earlier rounds</summary><ul className="mt-1 space-y-1">{g.previous.map((a: any) => <li key={a.id}><span className="capitalize">{a.approverRole.replace(/_/g, " ").toLowerCase()}</span> · {a.decision}{a.approver && ` · ${a.approver.name}`}{a.decidedAt && `, ${dateTime(a.decidedAt, tz)}`}{a.comment && <span className="muted"> “{a.comment}”</span>}</li>)}</ul></details>}
                 </div>
               </div>
             </div>

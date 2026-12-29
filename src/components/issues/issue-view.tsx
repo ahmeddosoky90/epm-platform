@@ -8,15 +8,18 @@ import { useToast } from "@/components/ui/toast";
 import { Modal, Confirm } from "@/components/ui/modal";
 import { Avatar, Chip, Priority, Empty } from "@/components/ui/bits";
 import { CreateIssueModal } from "./create-issue";
+import { CustomFieldInput, fieldsFor } from "./custom-fields";
+import { tooLarge } from "@/lib/client";
 import { dateTime, date, minutes, ago } from "@/lib/format";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function IssueView({ data }: { data: any }) {
-  const { issue, transitions, historyUsers, members, types, sprints, versions, projects, me, perms, tz } = data;
+  const { issue, transitions, historyUsers, members, types, sprints, versions, projects, customFields, maxMb, me, perms, tz } = data;
   const toast = useToast(); const router = useRouter();
   const [tab, setTab] = useState<"comments" | "history" | "worklog">("comments");
   const [comment, setComment] = useState(""); const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<null | "link" | "log" | "move" | "delete" | "sub">(null);
+  const [editC, setEditC] = useState<{ id: string; body: string } | null>(null); const [delC, setDelC] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null); const [draft, setDraft] = useState<string>("");
   const watching = issue.watchers.some((w: any) => w.userId === me);
   const run = async (fn: () => Promise<unknown>, ok?: string) => { setBusy(true); try { const r = await fn(); if (ok) toast.ok(ok); router.refresh(); return r; } catch (e) { toast.err(e); } finally { setBusy(false); } };
@@ -43,7 +46,7 @@ export function IssueView({ data }: { data: any }) {
             <span className="flex-1" />
             {perms.comment && <button className="btn-secondary btn-sm" onClick={() => setModal("log")}><Clock className="h-3.5 w-3.5" />Log work</button>}
             {!ro && <button className="btn-secondary btn-sm" onClick={() => setModal("link")}><Link2 className="h-3.5 w-3.5" />Link</button>}
-            {!ro && <label className="btn-secondary btn-sm cursor-pointer"><Paperclip className="h-3.5 w-3.5" />Attach<input type="file" className="sr-only" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const fd = new FormData(); fd.append("file", f); await run(() => apiFetch(`/api/issues/${issue.key}/attachments`, { method: "POST", body: fd }), "Attached"); e.target.value = ""; }} /></label>}
+            {!ro && <label className="btn-secondary btn-sm cursor-pointer"><Paperclip className="h-3.5 w-3.5" />Attach<input type="file" className="sr-only" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const big = tooLarge(f, maxMb); if (big) { toast.err(big); e.target.value = ""; return; } const fd = new FormData(); fd.append("file", f); await run(() => apiFetch(`/api/issues/${issue.key}/attachments`, { method: "POST", body: fd }), "Attached"); e.target.value = ""; }} /></label>}
             <button className="btn-secondary btn-sm" onClick={() => run(() => apiFetch(`/api/issues/${issue.key}/watch`, { method: "POST" }))}>{watching ? <><EyeOff className="h-3.5 w-3.5" />Unwatch</> : <><Eye className="h-3.5 w-3.5" />Watch</>}</button>
             {!ro && <button className="btn-secondary btn-sm" onClick={async () => { const c: any = await run(() => apiFetch(`/api/issues/${issue.key}/clone`, { method: "POST" }), "Cloned"); if (c?.key) router.push(`/issues/${c.key}`); }}><Copy className="h-3.5 w-3.5" />Clone</button>}
             {!ro && <button className="btn-secondary btn-sm" onClick={() => setModal("move")}><ArrowRightLeft className="h-3.5 w-3.5" />Move</button>}
@@ -69,7 +72,11 @@ export function IssueView({ data }: { data: any }) {
 
           <div className="inline-flex gap-1 p-1 rounded-full bg-black/[0.05] mb-3">{(["comments", "history", "worklog"] as const).map((t) => <button key={t} className={`tab ${tab === t ? "tab-active" : ""}`} onClick={() => setTab(t)}>{t === "comments" ? `Comments (${issue.comments.length})` : t === "history" ? "History" : `Work log (${issue.workLogs.length})`}</button>)}</div>
           {tab === "comments" && <div className="space-y-3">
-            {issue.comments.map((c: any) => <div key={c.id} className="flex gap-3"><Avatar name={c.author.name} size={28} /><div className="flex-1"><div className="text-xs"><span className="font-medium">{c.author.name}</span> <span className="muted">{dateTime(c.createdAt, tz)}</span></div><div className="text-sm whitespace-pre-wrap mt-0.5">{c.body}</div></div></div>)}
+            {issue.comments.map((c: any) => <div key={c.id} className="flex gap-3"><Avatar name={c.author.name} src={c.author.avatarUrl} size={28} /><div className="flex-1 min-w-0"><div className="text-xs flex items-center gap-2"><span className="font-medium">{c.author.name}</span> <span className="muted">{dateTime(c.createdAt, tz)}</span>
+              {perms.comment && !deleted && c.author.id === me && editC?.id !== c.id && <button className="text-accent" onClick={() => setEditC({ id: c.id, body: c.body })}>Edit</button>}
+              {perms.comment && !deleted && (c.author.id === me || perms.del) && <button className="text-[#ff3b30]" onClick={() => setDelC(c.id)}>Delete</button>}</div>
+              {editC?.id === c.id ? <form className="mt-1 space-y-2" onSubmit={async (e) => { e.preventDefault(); if (await run(() => apiFetch(`/api/issues/${issue.key}/comments/${c.id}`, { method: "PATCH", json: { body: editC!.body } }), "Comment updated")) setEditC(null); }}><textarea className="input" rows={3} required aria-label="Edit comment" value={editC!.body} onChange={(e) => setEditC({ id: c.id, body: e.target.value })} /><div className="flex gap-2"><button className="btn-primary btn-sm" disabled={busy}>Save</button><button type="button" className="btn-secondary btn-sm" onClick={() => setEditC(null)}>Cancel</button></div></form>
+                : <div className="text-sm whitespace-pre-wrap break-words mt-0.5">{c.body}</div>}</div></div>)}
             {perms.comment && !deleted && <form className="flex gap-3" onSubmit={async (e) => { e.preventDefault(); if (!comment.trim()) return; await run(() => apiFetch(`/api/issues/${issue.key}/comments`, { method: "POST", json: { body: comment } }), "Comment added"); setComment(""); }}>
               <textarea className="input" rows={2} placeholder="Add a comment… use @firstname.lastname to mention" value={comment} onChange={(e) => setComment(e.target.value)} /><button className="btn-primary self-end" disabled={busy || !comment.trim()}>Comment</button></form>}
           </div>}
@@ -93,6 +100,7 @@ export function IssueView({ data }: { data: any }) {
             <Field label="Start date"><input disabled={ro} type="date" className="input !h-8" defaultValue={issue.startDate?.slice(0, 10) ?? ""} onChange={(e) => patch({ startDate: e.target.value || null })} /></Field>
             <Field label="Labels"><input disabled={ro} className="input !h-8" defaultValue={issue.labels.join(", ")} onBlur={(e) => { const v = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); if (v.join() !== issue.labels.join()) patch({ labels: v }); }} /></Field>
             <Field label="Components"><input disabled={ro} className="input !h-8" defaultValue={issue.components.join(", ")} onBlur={(e) => { const v = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); if (v.join() !== issue.components.join()) patch({ components: v }); }} /></Field>
+            {fieldsFor(customFields, issue.typeId).map((f) => <Field key={f.key} label={`${f.name}${f.required ? " *" : ""}`}><CustomFieldInput id={`cf-${f.key}`} f={f} value={issue.customFields?.[f.key]} members={members} disabled={ro} onChange={(v) => patch({ customFields: { [f.key]: v } })} /></Field>)}
           </div>
           <div className="card p-4 text-sm space-y-2">
             <div className="flex justify-between"><span className="muted text-xs">Original estimate</span>{minutes(issue.originalEstimateMin)}</div>
@@ -118,6 +126,7 @@ export function IssueView({ data }: { data: any }) {
           <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className="btn-primary">Move</button></div>
         </form>
       </Modal>
+      <Confirm open={!!delC} danger title="Delete comment?" body="The comment is removed from the issue. This is recorded in the audit log." busy={busy} onCancel={() => setDelC(null)} onConfirm={async () => { await run(() => apiFetch(`/api/issues/${issue.key}/comments/${delC}`, { method: "DELETE" }), "Comment deleted"); setDelC(null); }} />
       <Confirm open={modal === "delete"} danger title={`Delete ${issue.key}?`} body="The issue is soft-deleted: it disappears from boards and searches but can be restored by authorised users. Its key is never reused." onCancel={() => setModal(null)} busy={busy}
         onConfirm={async () => { await run(() => apiFetch(`/api/issues/${issue.key}`, { method: "DELETE" }), "Deleted"); setModal(null); }} />
       <CreateIssueModal open={modal === "sub"} onClose={() => setModal(null)} projectId={issue.projectId} defaults={{ parentId: issue.id, typeId: types.find((t: any) => t.name === (issue.type.level >= 3 ? "Story" : "Subtask"))?.id }} />

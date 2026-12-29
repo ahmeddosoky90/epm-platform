@@ -6,7 +6,7 @@ import { Modal, Confirm } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/client";
 
-export type Field = { key: string; label: string; type?: "text" | "number" | "date" | "checkbox" | "color" | "select" | "list" | "multiselect"; options?: { value: string; label: string }[]; required?: boolean; createOnly?: boolean; hint?: string };
+export type Field = { key: string; label: string; type?: "text" | "number" | "date" | "checkbox" | "color" | "select" | "list" | "multiselect"; options?: { value: string; label: string }[]; required?: boolean; createOnly?: boolean; readOnly?: boolean; hint?: string };
 type Row = Record<string, unknown> & { id: string };
 
 const show = (f: Field, v: unknown) => {
@@ -27,25 +27,25 @@ export function ConfigTable({ entity, title, rows, fields, canUpdate = true, loc
   return (
     <section className="card mb-4">
       <div className="flex items-center justify-between px-4 pt-4 pb-2"><div><h2 className="font-semibold text-sm">{title}</h2>{note && <p className="text-xs muted">{note}</p>}</div><button className="btn-secondary btn-sm" onClick={() => setEdit({})}><Plus className="h-3.5 w-3.5" />Add</button></div>
-      {rows.length ? <table className="table"><thead><tr>{fields.map((f) => <th key={f.key}>{f.label}</th>)}<th /></tr></thead>
+      {rows.length ? <div className="overflow-x-auto"><table className="table"><thead><tr>{fields.map((f) => <th key={f.key}>{f.label}</th>)}<th /></tr></thead>
         <tbody>{rows.map((r) => <tr key={r.id}>{fields.map((f) => <td key={f.key} className="text-sm">{show(f, r[f.key])}</td>)}
-          <td className="text-end whitespace-nowrap">{canUpdate && <button className="btn-ghost btn-sm !px-1.5" aria-label="Edit" onClick={() => setEdit(r)}><Pencil className="h-3.5 w-3.5" /></button>}{!(lockedKey && r[lockedKey]) && <button className="btn-ghost btn-sm !px-1.5" aria-label="Delete" onClick={() => setDel(r)}><Trash2 className="h-3.5 w-3.5" /></button>}</td></tr>)}</tbody></table>
+          <td className="text-end whitespace-nowrap">{canUpdate && <button className="btn-ghost btn-sm !px-1.5" aria-label="Edit" onClick={() => setEdit(r)}><Pencil className="h-3.5 w-3.5" /></button>}{!(lockedKey && r[lockedKey]) && <button className="btn-ghost btn-sm !px-1.5" aria-label="Delete" onClick={() => setDel(r)}><Trash2 className="h-3.5 w-3.5" /></button>}</td></tr>)}</tbody></table></div>
         : <p className="px-4 pb-4 text-sm muted">Nothing configured yet.</p>}
       <Modal open={!!edit} onClose={() => setEdit(null)} title={`${edit?.id ? "Edit" : "Add"} ${title.toLowerCase().replace(/s$/, "")}`}>
         {edit && <form className="space-y-3" onSubmit={async (e) => {
           e.preventDefault();
           const data: Record<string, unknown> = {};
-          for (const f of fields) { if (edit.id && f.createOnly) continue; const v = edit[f.key]; if (v === undefined) continue; data[f.key] = f.type === "number" ? (v === "" || v === null ? null : Number(v)) : v; }
+          for (const f of fields) { if (f.readOnly || (edit.id && f.createOnly)) continue; const v = edit[f.key]; if (v === undefined) continue; data[f.key] = f.type === "number" ? (v === "" || v === null ? null : Number(v)) : f.type === "list" ? (v as string[]).map((s) => s.trim()).filter(Boolean) : v; }
           if (await send({ action: edit.id ? "update" : "create", id: edit.id, ...data }, "Saved")) setEdit(null);
         }}>
-          {fields.map((f) => {
+          {fields.filter((f) => !f.readOnly).map((f) => {
             const v = edit[f.key]; const set = (x: unknown) => setEdit({ ...edit, [f.key]: x }); const dis = !!edit.id && f.createOnly;
             return <div key={f.key}>
               {f.type === "checkbox" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} disabled={dis} />{f.label}</label> : <>
                 <label className="label">{f.label}{f.required && " *"}</label>
                 {f.type === "select" ? <select className="input" required={f.required} disabled={dis} value={String(v ?? "")} onChange={(e) => set(e.target.value)}><option value="">—</option>{f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
                   : f.type === "multiselect" ? <div className="flex flex-wrap gap-2">{f.options?.map((o) => { const arr = (v as string[] | undefined) ?? []; return <label key={o.value} className="chip cursor-pointer"><input type="checkbox" className="me-1" checked={arr.includes(o.value)} onChange={(e) => set(e.target.checked ? [...arr, o.value] : arr.filter((x) => x !== o.value))} />{o.label}</label>; })}</div>
-                  : f.type === "list" ? <textarea className="input" rows={3} value={((v as string[] | undefined) ?? []).join("\n")} onChange={(e) => set(e.target.value.split("\n").map((s) => s.trim()).filter(Boolean))} />
+                  : f.type === "list" ? <textarea className="input" rows={3} value={((v as string[] | undefined) ?? []).join("\n")} onChange={(e) => set(e.target.value.split("\n"))} />
                   : <input className="input" type={f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "color" ? "color" : "text"} step="any" required={f.required} disabled={dis} value={f.type === "date" ? String(v ?? "").slice(0, 10) : String(v ?? "")} onChange={(e) => set(e.target.value)} />}
               </>}
               {f.hint && <p className="text-[11px] muted mt-0.5">{f.hint}</p>}
