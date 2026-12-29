@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import type { Ctx } from "../auth";
-import { projectScope } from "./access";
+import { liveProjectScope, projectScope } from "./access";
 import { financialSummary, plannedPercentAt } from "../calc/finance";
 import { D, sum } from "../calc/money";
 import { riskBand } from "../calc/risk";
@@ -33,8 +33,8 @@ export async function projectFinancials(projectIds: string[]) {
 }
 
 export async function portfolioSummary(ctx: Ctx, filter: Prisma.ProjectWhereInput = {}) {
-  const projects = await prisma.project.findMany({ where: { AND: [projectScope(ctx), filter] }, include: { portfolio: { select: { name: true } }, program: { select: { name: true } }, objectives: { include: { objective: true } } } });
-  const live = projects.filter((p) => !p.archivedAt || p.status === "COMPLETED");
+  const projects = await prisma.project.findMany({ where: { AND: [liveProjectScope(ctx), filter] }, include: { portfolio: { select: { name: true } }, program: { select: { name: true } }, objectives: { include: { objective: true } } } });
+  const live = projects;
   const fin = await projectFinancials(live.map((p) => p.id));
   const now = new Date();
   const delayed = (p: (typeof projects)[number]) => p.status === "ACTIVE" && p.plannedEndDate && p.plannedEndDate < now;
@@ -66,7 +66,7 @@ export async function portfolioSummary(ctx: Ctx, filter: Prisma.ProjectWhereInpu
 }
 
 export async function issueStats(ctx: Ctx, projectIds?: string[]) {
-  const scope: Prisma.IssueWhereInput = { deletedAt: null, project: projectScope(ctx), ...(projectIds ? { projectId: { in: projectIds } } : {}) };
+  const scope: Prisma.IssueWhereInput = { deletedAt: null, project: projectIds ? projectScope(ctx) : liveProjectScope(ctx), ...(projectIds ? { projectId: { in: projectIds } } : {}) };
   const open = { ...scope, status: { category: { not: "DONE" } } };
   const [byStatusRaw, statuses, types, openByType, bugsBySeverity, showStoppers, openShowStoppers, byPriority, overdue, created30, resolved30, unassigned, byAssignee] = await Promise.all([
     prisma.issue.groupBy({ by: ["statusId"], where: scope, _count: true }),
@@ -110,7 +110,7 @@ export async function issueStats(ctx: Ctx, projectIds?: string[]) {
 }
 
 export async function raidSummary(ctx: Ctx, projectIds?: string[]) {
-  const scope = { project: projectScope(ctx), ...(projectIds ? { projectId: { in: projectIds } } : {}) };
+  const scope = { project: projectIds ? projectScope(ctx) : liveProjectScope(ctx), ...(projectIds ? { projectId: { in: projectIds } } : {}) };
   const now = new Date();
   const [risks, items] = await Promise.all([
     prisma.risk.findMany({ where: { ...scope, status: { not: "CLOSED" } }, include: { project: { select: { key: true, name: true } } }, orderBy: { score: "desc" } }),
@@ -130,7 +130,7 @@ export async function raidSummary(ctx: Ctx, projectIds?: string[]) {
 export async function governanceCompliance(ctx: Ctx) {
   const projects = await prisma.project.findMany({
     where: { ...projectScope(ctx), archivedAt: null, status: { in: ["ACTIVE", "PROPOSED", "ON_HOLD"] } },
-    include: { lifecycleStage: true, gates: { include: { stage: true, approvals: true } }, documents: true, statusReports: { orderBy: { createdAt: "desc" }, take: 1 }, budgetLines: { select: { approved: true } } },
+    include: { lifecycleStage: true, gates: { include: { stage: true, approvals: { where: { supersededAt: null } } } }, documents: true, statusReports: { orderBy: { createdAt: "desc" }, take: 1 }, budgetLines: { select: { approved: true } } },
   });
   const now = new Date();
   const stages = await prisma.lifecycleStage.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: { sortOrder: "asc" } });
@@ -157,8 +157,8 @@ export async function governanceCompliance(ctx: Ctx) {
     if (p.status === "ACTIVE" && (!last || now.getTime() - last.createdAt.getTime() > 14 * 86400000)) exceptions.push({ projectKey: p.key, projectName: p.name, kind: "Status report overdue", detail: last ? `Last report ${Math.floor((now.getTime() - last.createdAt.getTime()) / 86400000)} days ago` : "No status report submitted", severity: "medium" });
   }
   const pendingApprovals = await prisma.approval.findMany({
-    where: { decision: "PENDING", OR: [{ gate: { project: projectScope(ctx) } }, { changeRequest: { project: projectScope(ctx) } }] },
-    include: { gate: { include: { stage: true, project: { select: { key: true, name: true } }, approvals: true } }, changeRequest: { include: { project: { select: { key: true, name: true } }, approvals: true } } },
+    where: { decision: "PENDING", supersededAt: null, OR: [{ gate: { project: liveProjectScope(ctx) } }, { changeRequest: { project: liveProjectScope(ctx) } }] },
+    include: { gate: { include: { stage: true, project: { select: { key: true, name: true, managerId: true } }, approvals: { where: { supersededAt: null } } } }, changeRequest: { include: { project: { select: { key: true, name: true, managerId: true } }, approvals: { where: { supersededAt: null } } } } },
     orderBy: { createdAt: "asc" },
   });
   // Only the current step of a sequential chain is actionable

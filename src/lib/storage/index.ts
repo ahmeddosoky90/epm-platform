@@ -11,7 +11,7 @@ import path from "path";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { badRequest, notFound } from "../errors";
 
-const MAX_MB = Number(process.env.UPLOAD_MAX_MB ?? 25);
+import { UPLOAD_MAX_MB as MAX_MB } from "../http";
 
 /** Office, PDF, images, text, archives and project files. No HTML, SVG, scripts or executables. */
 const ALLOWED_EXT = new Set([
@@ -109,7 +109,9 @@ const bucket = () => {
 /** Stores bytes under `prefix` and returns the key to keep in the database. */
 export async function putObject(prefix: string, name: string, bytes: Buffer, contentType: string): Promise<{ key: string; size: number }> {
   const cleanPrefix = prefix.split("/").filter((p) => p && p !== "." && p !== "..").join("/");
-  const rel = `${cleanPrefix}/${randomUUID()}-${safeName(name)}`;
+  // Object stores such as Supabase refuse keys outside plain ASCII; the real (for example Arabic) name lives in the database
+  const ext = path.extname(safeName(name)).toLowerCase().replace(/[^a-z0-9.]/g, "").slice(0, 12);
+  const rel = `${cleanPrefix}/${randomUUID()}${ext}`;
   if (driver() === "s3") {
     await s3Client().send(new PutObjectCommand({ Bucket: bucket(), Key: rel, Body: bytes, ContentType: contentType || "application/octet-stream" }));
     return { key: `s3:${rel}`, size: bytes.length };

@@ -5,6 +5,7 @@ import { badRequest, forbidden, notFound } from "../errors";
 import { loadProject, canManageProject } from "./access";
 import { audit } from "../audit";
 import { toBase, laborCost } from "../calc/finance";
+import { MAX_AMOUNT } from "../validation";
 import { D, sum } from "../calc/money";
 
 export async function assertFinanceView(ctx: Ctx, projectKey: string) {
@@ -32,8 +33,10 @@ export async function rateFor(workspaceId: string, currency: string, at: Date) {
 export async function addTransaction(ctx: Ctx, projectKey: string, b: { kind: "ACTUAL" | "COMMITTED"; expenseType: "CAPEX" | "OPEX"; category: string; amount: string; currency: string; txDate: Date; vendor?: string; costCenter?: string; reference?: string; description?: string }) {
   const p = await assertFinanceEdit(ctx, projectKey);
   const rate = await rateFor(ctx.workspaceId, b.currency, b.txDate);
+  const amountBase = toBase(b.amount, rate);
+  if (D(amountBase).abs().greaterThan(MAX_AMOUNT)) throw badRequest("The amount is too large once converted to the workspace currency");
   return prisma.$transaction(async (tx) => {
-    const t = await tx.financialTransaction.create({ data: { ...b, amount: D(b.amount), amountBase: toBase(b.amount, rate), projectId: p.id, createdById: ctx.user.id } });
+    const t = await tx.financialTransaction.create({ data: { ...b, amount: D(b.amount), amountBase, projectId: p.id, createdById: ctx.user.id } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "finance.transaction_added", entityType: "FinancialTransaction", entityId: t.id, after: { ...b, amountBase: t.amountBase.toString(), project: p.key }, ip: ctx.ip }, tx);
     return t;
   });

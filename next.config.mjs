@@ -8,7 +8,9 @@ const securityHeaders = [
 ];
 const nextConfig = {
   reactStrictMode: true,
-  serverExternalPackages: ["ssh2", "imapflow", "nodemailer", "exceljs", "bcryptjs"],
+  // Next.js truncates request bodies at 10 MB when middleware runs; uploads may be up to UPLOAD_MAX_MB (25) plus form overhead.
+  experimental: { middlewareClientMaxBodySize: `${Number(process.env.UPLOAD_MAX_MB ?? 25) + 5}mb` },
+  serverExternalPackages: ["ssh2", "imapflow", "nodemailer", "exceljs", "@node-rs/bcrypt"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

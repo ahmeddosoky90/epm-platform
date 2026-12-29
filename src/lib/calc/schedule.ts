@@ -1,13 +1,32 @@
 /**
- * Critical path method over plan tasks (BRD 9.x). Times are in calendar days relative to the
- * project's earliest start. Supports FS/SS/FF/SF links with lag. Summary tasks are excluded
+ * Critical path method over plan tasks (BRD 9.x). Times are working days relative to the project's
+ * earliest start. A task occupies its finish day, so a successor that starts on the next working day
+ * has no gap: es is the start of the first day, ef is the end of the last day. Without a calendar
+ * every day counts as a working day. Supports FS/SS/FF/SF links with lag. Summary tasks are excluded
  * from the network (their dates roll up from children).
  */
-export interface CpmTask { id: string; start: Date; finish: Date; isSummary?: boolean }
+export interface CpmTask { id: string; start: Date; finish: Date; isSummary?: boolean; isMilestone?: boolean }
 export interface CpmLink { predecessorId: string; successorId: string; type: string; lagDays: number }
 export interface CpmResult { id: string; es: number; ef: number; ls: number; lf: number; totalFloat: number; critical: boolean }
 
 const DAY = 86400000;
+export interface WorkCalendar { workingDays: number[]; holidays: Date[] }
+
+/** Returns a function that counts the working days before a date, relative to `origin`. */
+export function workingDayIndex(origin: Date, cal?: WorkCalendar): (d: Date) => number {
+  const dayNo = (d: Date) => Math.floor(d.getTime() / DAY);
+  const o = dayNo(origin);
+  if (!cal || !cal.workingDays.length) return (d) => dayNo(d) - o;
+  const works = (n: number) => cal.workingDays.includes((((n + 4) % 7) + 7) % 7); // 1 Jan 1970 was a Thursday
+  const perWeek = new Set(cal.workingDays).size;
+  const holidays = [...new Set(cal.holidays.map(dayNo))].filter(works);
+  const count = (from: number, to: number) => {
+    const weeks = Math.floor((to - from) / 7); let n = weeks * perWeek;
+    for (let x = from + weeks * 7; x < to; x++) if (works(x)) n++;
+    return n - holidays.filter((h) => h >= from && h < to).length;
+  };
+  return (d) => { const x = dayNo(d); return x >= o ? count(o, x) : -count(x, o); };
+}
 
 /** Returns true if adding pred→succ would close a loop in the existing link graph. */
 export function linkCreatesCycle(links: { predecessorId: string; successorId: string }[], pred: string, succ: string) {
@@ -19,13 +38,15 @@ export function linkCreatesCycle(links: { predecessorId: string; successorId: st
   return false;
 }
 
-export function criticalPath(tasks: CpmTask[], links: CpmLink[]): Map<string, CpmResult> {
+export function criticalPath(tasks: CpmTask[], links: CpmLink[], cal?: WorkCalendar): Map<string, CpmResult> {
   const work = tasks.filter((t) => !t.isSummary);
   const ids = new Set(work.map((t) => t.id));
   const L = links.filter((l) => ids.has(l.predecessorId) && ids.has(l.successorId));
-  const origin = Math.min(...work.map((t) => t.start.getTime()));
-  const dur = new Map(work.map((t) => [t.id, Math.max(0, (t.finish.getTime() - t.start.getTime()) / DAY)]));
-  const own = new Map(work.map((t) => [t.id, (t.start.getTime() - origin) / DAY]));
+  if (!work.length) return new Map();
+  const origin = new Date(work.reduce((m, t) => Math.min(m, t.start.getTime()), Infinity));
+  const at = workingDayIndex(origin, cal);
+  const own = new Map(work.map((t) => [t.id, at(t.start)]));
+  const dur = new Map(work.map((t) => [t.id, t.isMilestone ? 0 : Math.max(0, at(new Date(t.finish.getTime() + DAY)) - at(t.start))]));
 
   // Topological order (Kahn). Tasks caught in a cycle keep their own dates.
   const indeg = new Map(work.map((t) => [t.id, 0]));

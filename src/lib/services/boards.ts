@@ -24,7 +24,19 @@ export async function boardData(ctx: Ctx, boardId: string) {
     include: { type: true, status: true, assignee: { select: { id: true, name: true } }, parent: { select: { key: true, summary: true } }, linksIn: { where: { type: "BLOCKS", source: { status: { category: { not: "DONE" } }, deletedAt: null } }, select: { id: true } } },
     orderBy: { rank: "asc" },
   });
-  return { board, activeSprint, issues: issues.map((i) => ({ ...i, blocked: i.linksIn.length > 0 || i.status.name === "Blocked" })) };
+  // Statuses that no column shows (for example one added to the workflow later) are reported, so issues never vanish silently
+  const hidden = board.project.workflowId ? await prisma.workflowStatus.findMany({ where: { workflowId: board.project.workflowId, id: { notIn: statusIds }, issues: { some: { projectId: board.projectId, deletedAt: null } } }, select: { id: true, name: true, _count: { select: { issues: { where: { projectId: board.projectId, deletedAt: null } } } } } }) : [];
+  return { board, activeSprint, hidden: hidden.map((h) => ({ id: h.id, name: h.name, count: h._count.issues })), issues: issues.map((i) => ({ ...i, blocked: i.linksIn.length > 0 || i.status.name === "Blocked" })) };
+}
+
+/**
+ * Which transition a drop on a column means. A transition drawn from the current status wins, in the column's own status
+ * order. "From any status" transitions (Cancel, Put on hold, Block) are side exits: a drop uses one only when it leads
+ * to the column's main status, so dragging to Done can never cancel an issue.
+ */
+export function pickTransition<T extends { fromStatusId: string | null; toStatusId: string }>(options: T[], columnStatusIds: string[]): T | undefined {
+  for (const id of columnStatusIds) { const t = options.find((o) => o.fromStatusId && o.toStatusId === id); if (t) return t; }
+  return options.find((o) => !o.fromStatusId && o.toStatusId === columnStatusIds[0]);
 }
 
 /** Move a card to a column: resolved into a workflow transition so drag-and-drop can't bypass workflow rules. */
@@ -36,8 +48,11 @@ export async function moveCard(ctx: Ctx, boardId: string, issueKey: string, colu
   if (issue.projectId !== board.projectId) throw badRequest("Issue is not on this board");
   if (!col.statusIds.includes(issue.statusId)) {
     const options = await availableTransitions(issue.id);
-    const t = options.find((o) => col.statusIds.includes(o.toStatusId));
-    if (!t) throw badRequest(`The workflow has no transition from the current status into "${col.name}"`);
+    const t = pickTransition(options, col.statusIds);
+    if (!t) {
+      const steps = [...new Set(options.filter((o) => o.fromStatusId).map((o) => o.toStatus.name))];
+      throw badRequest(`The workflow does not allow a direct move from here to "${col.name}".${steps.length ? ` Move the card to ${steps.join(" or ")} first.` : ""}`);
+    }
     await transitionIssue(ctx, issue.key, { transitionId: t.id });
   }
   // rank (ordering within column)

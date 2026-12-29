@@ -1,9 +1,13 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { can, requirePermission, type Ctx } from "../auth";
 import { badRequest, forbidden, notFound } from "../errors";
-import { loadProject, canManageProject, projectScope } from "./access";
+import { ARCHIVED, loadProject, canManageProject, projectScope } from "./access";
 import { audit } from "../audit";
 import { notify } from "./notify";
+
+/** Serialises work that reads and then writes a project's numbers or budget. */
+export const lockProject = (tx: Prisma.TransactionClient, projectId: string) => tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${projectId} FOR UPDATE`;
 
 async function usersWithRole(workspaceId: string, roleKey: string) {
   const m = await prisma.workspaceMember.findMany({ where: { workspaceId, role: { key: roleKey }, user: { isActive: true } }, select: { userId: true } });
@@ -14,6 +18,7 @@ async function usersWithRole(workspaceId: string, roleKey: string) {
 export async function updateChecklist(ctx: Ctx, gateId: string, state: Record<string, boolean>) {
   const gate = await prisma.projectGate.findFirst({ where: { id: gateId, project: projectScope(ctx) }, include: { stage: true, project: true } });
   if (!gate) throw notFound("Gate");
+  if (gate.project.archivedAt) throw forbidden(ARCHIVED);
   if (!can(ctx, "governance:manage") && !canManageProject(ctx, gate.project)) throw forbidden();
   if (gate.status === "APPROVED") throw badRequest("Gate already approved");
   const clean = Object.fromEntries(gate.stage.checklist.map((c) => [c, !!state[c]]));
@@ -24,6 +29,7 @@ export async function updateChecklist(ctx: Ctx, gateId: string, state: Record<st
 export async function submitGate(ctx: Ctx, gateId: string) {
   const gate = await prisma.projectGate.findFirst({ where: { id: gateId, project: projectScope(ctx) }, include: { stage: true, project: true } });
   if (!gate) throw notFound("Gate");
+  if (gate.project.archivedAt) throw forbidden(ARCHIVED);
   if (!can(ctx, "governance:manage") && !canManageProject(ctx, gate.project)) throw forbidden();
   if (gate.status === "IN_REVIEW" || gate.status === "APPROVED") throw badRequest(`Gate is already ${gate.status.toLowerCase().replace("_", " ")}`);
   const state = gate.checklistState as Record<string, boolean>;
@@ -34,7 +40,11 @@ export async function submitGate(ctx: Ctx, gateId: string) {
   const notApproved = prev.filter((g) => g.status !== "APPROVED");
   if (notApproved.length) throw badRequest("Earlier gates must be approved first", { reasons: notApproved.map((g) => g.stage.name) });
   return prisma.$transaction(async (tx) => {
-    await tx.approval.deleteMany({ where: { gateId: gate.id } });
+    // Claim the gate first so two submissions at once cannot create two chains
+    const claimed = await tx.projectGate.updateMany({ where: { id: gate.id, status: { notIn: ["IN_REVIEW", "APPROVED"] } }, data: { status: "IN_REVIEW" } });
+    if (!claimed.count) throw badRequest("Gate is already in review");
+    // Earlier rounds stay on record (who rejected it and why); they just stop being the current chain
+    await tx.approval.updateMany({ where: { gateId: gate.id, supersededAt: null }, data: { supersededAt: new Date() } });
     await tx.approval.createMany({ data: gate.stage.approverRoles.map((r, i) => ({ gateId: gate.id, step: i + 1, approverRole: r })) });
     const u = await tx.projectGate.update({ where: { id: gate.id }, data: { status: "IN_REVIEW", submittedAt: new Date(), decidedAt: null } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "governance.gate_submitted", entityType: "ProjectGate", entityId: gate.id, after: { project: gate.project.key, stage: gate.stage.name }, ip: ctx.ip }, tx);
@@ -44,27 +54,36 @@ export async function submitGate(ctx: Ctx, gateId: string) {
   });
 }
 
+/** May this person act on this step? Role holders with approval rights, a delegate, and for the project manager step the project's own manager. */
+export function canDecide(ctx: Ctx, a: { approverRole: string; approverId: string | null; delegatedFromId: string | null }, project: { managerId: string | null }) {
+  if (ctx.permissions.includes("*")) return true;
+  if (a.delegatedFromId && a.approverId === ctx.user.id) return true;
+  if (a.approverRole === "PROJECT_MANAGER") return project.managerId === ctx.user.id || (ctx.roleKey === "PROJECT_MANAGER" && canManageProject(ctx, project));
+  return ctx.roleKey === a.approverRole && can(ctx, "governance:approve");
+}
+
 /**
  * Decide an approval step. Rules: only the current step of the chain; the actor must hold the
  * step's role (or be super user / delegate); a rejection ends the chain; the last approval approves the gate/CR.
  */
 export async function decide(ctx: Ctx, approvalId: string, decision: "APPROVED" | "REJECTED", comment?: string) {
-  requirePermission(ctx, "governance:approve");
-  const a = await prisma.approval.findUnique({ where: { id: approvalId }, include: { gate: { include: { project: true, stage: true, approvals: true } }, changeRequest: { include: { project: true, approvals: true } } } });
+  const a = await prisma.approval.findUnique({ where: { id: approvalId }, include: { gate: { include: { project: true, stage: true, approvals: { where: { supersededAt: null } } } }, changeRequest: { include: { project: true, approvals: { where: { supersededAt: null } } } } } });
   const project = a?.gate?.project ?? a?.changeRequest?.project;
   if (!a || !project || project.workspaceId !== ctx.workspaceId) throw notFound("Approval");
   await loadProject(ctx, project.id).catch(() => { throw notFound("Approval"); });
-  if (a.decision !== "PENDING") throw badRequest("Already decided");
+  if (project.archivedAt) throw forbidden(ARCHIVED);
+  if (a.decision !== "PENDING" || a.supersededAt) throw badRequest("Already decided");
+  if (a.gate ? a.gate.status !== "IN_REVIEW" : a.changeRequest!.status !== "SUBMITTED") throw badRequest("This request is no longer waiting for a decision");
   const chain = a.gate?.approvals ?? a.changeRequest?.approvals ?? [];
   if (chain.some((x) => x.step < a.step && x.decision !== "APPROVED")) throw badRequest("Earlier approval steps are still pending");
   const isSuper = ctx.permissions.includes("*");
-  const delegated = a.delegatedFromId && a.approverId === ctx.user.id;
-  if (!isSuper && !delegated && ctx.roleKey !== a.approverRole) throw forbidden(`This step needs the ${a.approverRole.replace(/_/g, " ").toLowerCase()} role`);
+  if (!canDecide(ctx, a, project)) throw forbidden(`This step needs the ${a.approverRole.replace(/_/g, " ").toLowerCase()} role`);
   if (decision === "REJECTED" && !comment?.trim()) throw badRequest("A comment is required when rejecting");
   if (a.changeRequest && a.changeRequest.requesterId === ctx.user.id && !isSuper) throw forbidden("Requesters cannot approve their own change");
   const last = a.step === Math.max(...chain.map((x) => x.step));
   return prisma.$transaction(async (tx) => {
-    await tx.approval.update({ where: { id: a.id }, data: { decision, comment, approverId: ctx.user.id, decidedAt: new Date() } });
+    const claimed = await tx.approval.updateMany({ where: { id: a.id, decision: "PENDING" }, data: { decision, comment, approverId: ctx.user.id, decidedAt: new Date() } });
+    if (!claimed.count) throw badRequest("Already decided");
     let outcome: string | null = null;
     if (a.gate) {
       if (decision === "REJECTED") { await tx.projectGate.update({ where: { id: a.gate.id }, data: { status: "REJECTED", decidedAt: new Date() } }); outcome = "REJECTED"; }
@@ -90,11 +109,11 @@ export async function decide(ctx: Ctx, approvalId: string, decision: "APPROVED" 
 
 /** Delegate a pending step to another user (approver-role holders or super user). */
 export async function delegate(ctx: Ctx, approvalId: string, toUserId: string) {
-  requirePermission(ctx, "governance:approve");
   const a = await prisma.approval.findUnique({ where: { id: approvalId }, include: { gate: { include: { project: true } }, changeRequest: { include: { project: true } } } });
   const project = a?.gate?.project ?? a?.changeRequest?.project;
-  if (!a || !project || project.workspaceId !== ctx.workspaceId || a.decision !== "PENDING") throw notFound("Approval");
-  if (!ctx.permissions.includes("*") && ctx.roleKey !== a.approverRole) throw forbidden("Only holders of the step's role can delegate it");
+  if (!a || !project || project.workspaceId !== ctx.workspaceId || a.decision !== "PENDING" || a.supersededAt) throw notFound("Approval");
+  if (project.archivedAt) throw forbidden(ARCHIVED);
+  if (!canDecide(ctx, a, project)) throw forbidden("Only holders of the step's role can delegate it");
   const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: ctx.workspaceId, userId: toUserId } });
   if (!m) throw badRequest("Delegate must be a workspace member");
   await prisma.approval.update({ where: { id: a.id }, data: { approverId: toUserId, delegatedFromId: ctx.user.id } });
@@ -109,7 +128,8 @@ export async function createChangeRequest(ctx: Ctx, projectKey: string, b: { tit
   if (p.archivedAt) throw forbidden("Project is archived");
   const chainRoles = ["PROJECT_MANAGER", ...(Number(b.financialImpact) > 0 ? ["FINANCE"] : []), ...(Number(b.financialImpact) > 500000 || b.scheduleImpactDays > 14 ? ["HEAD_OF_PMO"] : [])];
   return prisma.$transaction(async (tx) => {
-    const n = (await tx.changeRequest.count({ where: { projectId: p.id } })) + 1;
+    await lockProject(tx, p.id);
+    const n = ((await tx.changeRequest.aggregate({ where: { projectId: p.id }, _max: { number: true } }))._max.number ?? 0) + 1;
     const cr = await tx.changeRequest.create({ data: { ...b, projectId: p.id, number: n, requesterId: ctx.user.id, status: "SUBMITTED", approvals: { create: chainRoles.map((r, i) => ({ step: i + 1, approverRole: r })) } } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "change.submitted", entityType: "ChangeRequest", entityId: cr.id, after: b, ip: ctx.ip }, tx);
     await notify({ userIds: [p.managerId], excludeUserId: ctx.user.id, kind: "approval", title: `Change request ${p.key}-CR-${n} needs review`, body: b.title, link: `/projects/${p.key}/changes` }, tx);
@@ -122,16 +142,21 @@ export async function implementChange(ctx: Ctx, crId: string) {
   const cr = await prisma.changeRequest.findFirst({ where: { id: crId, project: projectScope(ctx) }, include: { project: true } });
   if (!cr) throw notFound("Change request");
   if (!canManageProject(ctx, cr.project)) throw forbidden();
+  if (cr.project.archivedAt) throw forbidden(ARCHIVED);
   if (cr.status !== "APPROVED") throw badRequest("Only approved changes can be implemented");
   return prisma.$transaction(async (tx) => {
-    const p = cr.project;
+    // Whoever flips the status applies the change; a second click or a parallel request finds nothing to flip
+    const claimed = await tx.changeRequest.updateMany({ where: { id: cr.id, status: "APPROVED" }, data: { status: "IMPLEMENTED" } });
+    if (!claimed.count) throw badRequest("This change has already been implemented");
+    await lockProject(tx, cr.projectId);
+    const p = await tx.project.findUniqueOrThrow({ where: { id: cr.projectId } });
+    if (p.approvedBudget.plus(cr.financialImpact).isNegative()) throw badRequest("This change would make the approved budget negative");
     const newEnd = p.plannedEndDate && cr.scheduleImpactDays ? new Date(p.plannedEndDate.getTime() + cr.scheduleImpactDays * 86400000) : p.plannedEndDate;
     await tx.project.update({ where: { id: p.id }, data: { plannedEndDate: newEnd, approvedBudget: { increment: cr.financialImpact } } });
     if (cr.scheduleImpactDays) {
       const ms = await tx.milestone.findMany({ where: { projectId: p.id, completedAt: null } });
       for (const m of ms) await tx.milestone.update({ where: { id: m.id }, data: { baselineDate: new Date(m.dueDate.getTime() + cr.scheduleImpactDays * 86400000), dueDate: new Date(m.dueDate.getTime() + cr.scheduleImpactDays * 86400000) } });
     }
-    await tx.changeRequest.update({ where: { id: cr.id }, data: { status: "IMPLEMENTED" } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "change.implemented", entityType: "ChangeRequest", entityId: cr.id, before: { plannedEndDate: p.plannedEndDate, approvedBudget: p.approvedBudget.toString() }, after: { plannedEndDate: newEnd, approvedBudget: p.approvedBudget.plus(cr.financialImpact).toString() }, ip: ctx.ip }, tx);
     return { ok: true };
   });

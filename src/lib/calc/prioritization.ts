@@ -14,11 +14,12 @@ export function rankProjects<T extends { id: string; score: number; override?: n
   if (!overridden.length) return ranked;
   const rest = ranked.filter((p) => p.override == null);
   const out: (T & { rank: number })[] = [];
-  const byRank = new Map(overridden.map((p) => [p.override!, p]));
-  let ri = 0;
+  // Two projects can ask for the same place, or for one beyond the end of the list: the better score goes first and the
+  // other takes the next free place, so every project appears exactly once.
+  const wanted = [...overridden].sort((a, b) => a.override! - b.override! || b.score - a.score);
   for (let r = 1; r <= ranked.length; r++) {
-    const o = byRank.get(r);
-    out.push({ ...(o ?? rest[ri++]), rank: r });
+    const next = wanted.length && (wanted[0].override! <= r || !rest.length) ? wanted.shift()! : rest.shift()!;
+    out.push({ ...next, rank: r });
   }
   return out;
 }

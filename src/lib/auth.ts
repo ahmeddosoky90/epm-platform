@@ -1,12 +1,14 @@
 import { redirect } from "next/navigation";
 import "server-only";
-import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
 import { prisma } from "./db";
 import { randomToken, sha256 } from "./crypto";
 import { AppError, forbidden, unauthorized } from "./errors";
 import { hasPermission, type Permission } from "./rbac/permissions";
 import { audit } from "./audit";
+import { CLIENT_IP_HEADER } from "./client-ip";
+import { hashPassword, verifyAgainstDummy, verifyPassword } from "./password-hash";
+export { hashPassword, verifyPassword };
 
 export const SESSION_COOKIE = "epm_session";
 const TTL_HOURS = Number(process.env.SESSION_TTL_HOURS ?? 12);
@@ -30,8 +32,6 @@ export function validatePassword(pw: string, policy = PASSWORD_POLICY): string[]
   return errs;
 }
 
-export const hashPassword = (pw: string) => bcrypt.hash(pw, 12);
-export const verifyPassword = (pw: string, hash: string) => bcrypt.compare(pw, hash);
 
 export async function createSession(userId: string, workspaceId: string | null, mfaPending: boolean) {
   const token = randomToken();
@@ -39,7 +39,7 @@ export async function createSession(userId: string, workspaceId: string | null, 
   await prisma.session.create({
     data: {
       id: sha256(token), userId, workspaceId, mfaPending,
-      ip: h.get("x-forwarded-for")?.split(",")[0] ?? null,
+      ip: h.get(CLIENT_IP_HEADER),
       userAgent: h.get("user-agent")?.slice(0, 300) ?? null,
       expiresAt: new Date(Date.now() + TTL_HOURS * 3600_000),
     },
@@ -101,7 +101,7 @@ export async function getCtx(): Promise<Ctx | null> {
     roleKey: member.role.key,
     roleName: member.role.name,
     permissions: perms,
-    ip: h.get("x-forwarded-for")?.split(",")[0] ?? null,
+    ip: h.get(CLIENT_IP_HEADER),
     userAgent: h.get("user-agent")?.slice(0, 300) ?? null,
   };
 }
@@ -117,30 +117,42 @@ export function requirePermission(ctx: Ctx, p: Permission) {
   if (!can(ctx, p)) throw forbidden(`Missing permission: ${p}`);
 }
 
-/** Login with lockout after repeated failures. Returns whether MFA is still needed. */
+/** One failed password or MFA code. Locks the account after MAX_FAILED_LOGINS in a row. Returns true when it is now locked. */
+export async function registerFailure(userId: string, workspaceId: string | null | undefined, kind: "auth.login_failed" | "auth.mfa_failed", ip: string | null) {
+  // The MFA route has already counted its attempt before checking the code
+  const { failedLogins } = kind === "auth.mfa_failed" ? await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { failedLogins: true } })
+    : await prisma.user.update({ where: { id: userId }, data: { failedLogins: { increment: 1 } }, select: { failedLogins: true } });
+  const locked = failedLogins >= MAX_FAILED_LOGINS;
+  if (locked) await prisma.user.update({ where: { id: userId }, data: { lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60_000), failedLogins: 0 } });
+  await audit({ workspaceId, userId, eventType: locked ? "auth.locked" : kind, entityType: "User", entityId: userId, after: locked ? { after: kind } : undefined, ip });
+  return locked;
+}
+
+/**
+ * Login with lockout after repeated failures. Returns whether MFA is still needed. A wrong password, an unknown
+ * email and a locked account all give the same answer, so the page cannot be used to find out who has an account.
+ */
 export async function login(email: string, password: string): Promise<{ mfaRequired: boolean }> {
+  const ip = (await headers()).get(CLIENT_IP_HEADER);
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
-  const generic = new AppError(401, "INVALID_CREDENTIALS", "Email or password is incorrect");
-  if (!user) { await bcrypt.compare(password, "$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinva"); throw generic; }
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    throw new AppError(423, "LOCKED", `Account locked after repeated failed attempts. Try again after ${user.lockedUntil.toISOString()}`);
-  }
-  if (!user.isActive) throw new AppError(403, "INACTIVE", "This account has been deactivated");
+  const generic = new AppError(401, "INVALID_CREDENTIALS", `Email or password is incorrect. After ${MAX_FAILED_LOGINS} failed attempts an account is locked for ${LOCKOUT_MINUTES} minutes.`);
+  if (!user) { await verifyAgainstDummy(password); throw generic; }
   const ok = await verifyPassword(password, user.passwordHash);
+  if (user.lockedUntil && user.lockedUntil > new Date()) throw generic;
   const member = await prisma.workspaceMember.findFirst({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
-  if (!ok) {
-    const failed = user.failedLogins + 1;
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { failedLogins: failed, lockedUntil: failed >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCKOUT_MINUTES * 60_000) : null },
-    });
-    await audit({ workspaceId: member?.workspaceId, userId: user.id, eventType: failed >= MAX_FAILED_LOGINS ? "auth.locked" : "auth.login_failed", entityType: "User", entityId: user.id });
-    throw generic;
-  }
-  await prisma.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  if (!ok) { await registerFailure(user.id, member?.workspaceId, "auth.login_failed", ip); throw generic; }
+  if (!user.isActive) throw new AppError(403, "INACTIVE", "This account has been deactivated");
+  // With MFA the failure counter is only cleared once the code is right; otherwise the password step would reset it for a code guesser.
+  await prisma.user.update({ where: { id: user.id }, data: user.mfaEnabled ? { lockedUntil: null } : { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
   await createSession(user.id, member?.workspaceId ?? null, user.mfaEnabled);
-  await audit({ workspaceId: member?.workspaceId, userId: user.id, eventType: user.mfaEnabled ? "auth.password_ok_mfa_pending" : "auth.login", entityType: "User", entityId: user.id });
+  await setLanguageCookie(user.locale);
+  await audit({ workspaceId: member?.workspaceId, userId: user.id, eventType: user.mfaEnabled ? "auth.password_ok_mfa_pending" : "auth.login", entityType: "User", entityId: user.id, ip });
   return { mfaRequired: user.mfaEnabled };
+}
+
+/** The saved language follows the user to every browser they sign in on. */
+export async function setLanguageCookie(locale: string) {
+  (await cookies()).set("epm_lang", locale === "ar" ? "ar" : "en", { path: "/", sameSite: "lax", maxAge: 365 * 86400 });
 }
 
 /** For server-rendered pages: send the user to a friendly "no access" page (error messages are hidden in production). */

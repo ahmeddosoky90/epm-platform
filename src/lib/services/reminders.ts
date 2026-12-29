@@ -21,7 +21,7 @@ export async function runReminders(now = new Date()) {
     await count(() => notify({ userIds: [m.project.managerId], kind: missed ? "milestone.missed" : "milestone.due", title: `${m.project.key}: milestone "${m.name}" ${missed ? "is past due" : "is due within 7 days"}`, link: `/projects/${m.project.key}/plan`, dedupeKey: `ms:${m.id}:${missed ? "missed" : "due"}` }));
   }
 
-  const pending = await prisma.approval.findMany({ where: { decision: "PENDING" }, include: { gate: { include: { stage: true, project: { select: { key: true, workspaceId: true } }, approvals: true } }, changeRequest: { include: { project: { select: { key: true, workspaceId: true } }, approvals: true } } } });
+  const pending = await prisma.approval.findMany({ where: { decision: "PENDING", supersededAt: null }, include: { gate: { include: { stage: true, project: { select: { key: true, workspaceId: true } }, approvals: { where: { supersededAt: null } } } }, changeRequest: { include: { project: { select: { key: true, workspaceId: true } }, approvals: { where: { supersededAt: null } } } } } });
   for (const a of pending) {
     const chain = a.gate?.approvals ?? a.changeRequest?.approvals ?? [];
     const active = chain.filter((x) => x.step < a.step).every((x) => x.decision === "APPROVED") && (a.gate ? a.gate.status === "IN_REVIEW" : a.changeRequest?.status === "SUBMITTED");

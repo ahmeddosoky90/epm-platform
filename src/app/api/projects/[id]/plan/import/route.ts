@@ -1,10 +1,11 @@
 import { api } from "@/lib/api";
+import { readForm } from "@/lib/http";
 import { badRequest } from "@/lib/errors";
 import { importMspdi } from "@/lib/services/plan";
 
 /** multipart: file=<MS Project XML>, mode=replace|merge */
 export const POST = api(async (req, ctx, p) => {
-  const form = await req.formData(); const file = form.get("file");
+  const form = await readForm(req, 20); const file = form.get("file");
   if (!(file instanceof File)) throw badRequest("Missing file");
   const name = file.name.toLowerCase();
   if (name.endsWith(".mpp") || name.endsWith(".mpt")) throw badRequest("Native .mpp files are a proprietary binary format. In MS Project choose File → Save As → “XML Format (*.xml)” and upload that file.");

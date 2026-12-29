@@ -7,10 +7,12 @@ import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { evaluateTransition, wouldCreateCycle, type TransitionRule } from "../calc/workflow";
 import { assertProjectContributor, loadIssue, loadProject } from "./access";
 import { notify, resolveMentions } from "./notify";
+import { isoDate, patchOf } from "../validation";
+import { checkCustomFields } from "./custom-fields";
 
 export const PRIORITIES = ["Blocker", "Critical", "High", "Medium", "Low"] as const;
 export const LINK_TYPES = ["BLOCKS", "RELATES", "DUPLICATES", "DEPENDS_ON"] as const;
-const dateish = z.union([z.string().datetime({ offset: true }), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).nullable().optional()
+const dateish = z.union([z.string().datetime({ offset: true }), isoDate]).nullable().optional()
   .transform((v) => (v ? new Date(v) : v === null ? null : undefined));
 
 export const issueCreateSchema = z.object({
@@ -31,7 +33,7 @@ export const issueCreateSchema = z.object({
   isShowStopper: z.boolean().optional(),
   customFields: z.record(z.string(), z.unknown()).optional(),
 });
-export const issueUpdateSchema = issueCreateSchema.partial().extend({
+export const issueUpdateSchema = patchOf(issueCreateSchema).extend({
   remainingEstimateMin: z.number().int().min(0).nullable().optional(),
   fixVersionId: z.string().uuid().nullable().optional(),
   resolution: z.string().max(50).nullable().optional(),
@@ -49,6 +51,22 @@ const fmt = (v: unknown): string | null => {
 };
 
 async function validateRefs(tx: Prisma.TransactionClient, projectId: string, workspaceId: string, d: Partial<z.infer<typeof issueUpdateSchema>>, selfId?: string) {
+  const self = selfId ? await tx.issue.findUniqueOrThrow({ where: { id: selfId }, select: { typeId: true, parentId: true, startDate: true, dueDate: true } }) : null;
+  if (d.startDate !== undefined || d.dueDate !== undefined) {
+    const start = d.startDate !== undefined ? d.startDate : self?.startDate, due = d.dueDate !== undefined ? d.dueDate : self?.dueDate;
+    if (start && due && due < start) throw badRequest("The due date is before the start date");
+  }
+  if (d.typeId || d.parentId) {
+    // Epic (3) > story, task, bug (2) > subtask (1): a parent must be on the same level or above, and subtasks have no children
+    const typeId = d.typeId ?? self?.typeId, parentId = d.parentId !== undefined ? d.parentId : self?.parentId;
+    const type = typeId ? await tx.issueType.findUnique({ where: { id: typeId } }) : null;
+    const parent = parentId ? await tx.issue.findUnique({ where: { id: parentId }, include: { type: true } }) : null;
+    if (type && parent && (parent.type.level === 1 || parent.type.level < type.level)) throw badRequest(`A ${type.name} cannot be placed under a ${parent.type.name}`);
+    if (type && selfId && d.typeId) {
+      const child = await tx.issue.findFirst({ where: { parentId: selfId, deletedAt: null, ...(type.level === 1 ? {} : { type: { level: { gt: type.level } } }) }, include: { type: true } });
+      if (child) throw badRequest(`This issue has child issues (${child.key}), so it cannot become a ${type.name}`);
+    }
+  }
   if (d.typeId) {
     const t = await tx.issueType.findFirst({ where: { id: d.typeId, workspaceId } });
     if (!t) throw badRequest("Unknown issue type");
@@ -103,6 +121,7 @@ export async function createIssue(ctx: Ctx, projectIdOrKey: string, input: z.inf
 
   const issue = await prisma.$transaction(async (tx) => {
     await validateRefs(tx, project.id, ctx.workspaceId, input);
+    const customFields = await checkCustomFields(tx, ctx.workspaceId, input.typeId, input.customFields ?? {}, "create");
     const { issueCounter } = await tx.project.update({ where: { id: project.id }, data: { issueCounter: { increment: 1 } }, select: { issueCounter: true } });
     const maxRank = await tx.issue.aggregate({ where: { projectId: project.id }, _max: { rank: true } });
     const created = await tx.issue.create({
@@ -116,7 +135,7 @@ export async function createIssue(ctx: Ctx, projectIdOrKey: string, input: z.inf
         dueDate: input.dueDate ?? null, startDate: input.startDate ?? null,
         labels: input.labels ?? [], components: input.components ?? [],
         severity: input.severity ?? null, isShowStopper: input.isShowStopper ?? false,
-        customFields: (input.customFields ?? {}) as Prisma.InputJsonValue,
+        customFields,
         rank: (maxRank._max.rank ?? 0) + 1000,
         watchers: { create: [{ userId: ctx.user.id }] },
       },
@@ -151,8 +170,13 @@ export async function updateIssue(ctx: Ctx, idOrKey: string, patch: z.infer<type
       (data as Record<string, unknown>)[f] = next;
       changes.push({ field: f, from: fmt(prev), to: fmt(next) });
     }
-    if (patch.customFields) data.customFields = { ...(issue.customFields as object), ...patch.customFields } as Prisma.InputJsonValue;
-    if (!changes.length && !patch.customFields) return issue;
+    if (patch.customFields) {
+      const before = issue.customFields as Record<string, unknown>;
+      const next = await checkCustomFields(tx, ctx.workspaceId, patch.typeId ?? issue.typeId, patch.customFields, "update", before);
+      for (const k of Object.keys(patch.customFields)) if (JSON.stringify(before[k] ?? null) !== JSON.stringify((next as Record<string, unknown>)[k] ?? null)) changes.push({ field: k, from: fmt(before[k]), to: fmt((next as Record<string, unknown>)[k]) });
+      data.customFields = next;
+    }
+    if (!changes.length) return issue;
     const updated = await tx.issue.update({ where: { id: issue.id }, data });
     if (changes.length) await tx.issueHistory.createMany({ data: changes.map((c) => ({ issueId: issue.id, userId: ctx.user.id, field: c.field, fromValue: c.from, toValue: c.to })) });
     // sprint scope change tracking
@@ -194,8 +218,10 @@ export async function transitionIssue(ctx: Ctx, idOrKey: string, input: { transi
   const options = await availableTransitions(issue.id);
   const t = input.transitionId ? options.find((o) => o.id === input.transitionId) : options.find((o) => o.toStatusId === input.toStatusId);
   if (!t) throw badRequest("No workflow transition leads to that status from the current status");
+  // "X blocks this" and "this depends on X" mean the same: X has to be finished first
+  const open = { deletedAt: null, status: { category: { not: "DONE" } } };
   const openBlockers = await prisma.issueLink.count({
-    where: { targetId: issue.id, type: "BLOCKS", source: { deletedAt: null, status: { category: { not: "DONE" } } } },
+    where: { OR: [{ targetId: issue.id, type: "BLOCKS", source: open }, { sourceId: issue.id, type: "DEPENDS_ON", target: open }] },
   });
   const approved = await prisma.issueHistory.count({ where: { issueId: issue.id, field: "review", toValue: "APPROVED" } }) > 0;
   const rule: TransitionRule = { ...t, conditions: (t.conditions ?? {}) as TransitionRule["conditions"] };
@@ -225,8 +251,8 @@ export async function transitionIssue(ctx: Ctx, idOrKey: string, input: { transi
     }
     if (t.toStatus.name === "Blocked") {
       // dependent issues get notified their dependency is blocked
-      const dependents = await tx.issueLink.findMany({ where: { sourceId: issue.id, type: { in: ["BLOCKS", "DEPENDS_ON"] } }, include: { target: { select: { assigneeId: true, key: true } } } });
-      for (const d of dependents) await notify({ userIds: [d.target.assigneeId], kind: "dependency_blocked", title: `Dependency ${issue.key} is blocked`, body: `${d.target.key} depends on it`, link: `/issues/${issue.key}`, dedupeKey: `blocked:${issue.id}:${d.targetId}:${Date.now() / 86400000 | 0}` }, tx);
+      const links = await tx.issueLink.findMany({ where: { OR: [{ sourceId: issue.id, type: "BLOCKS" }, { targetId: issue.id, type: "DEPENDS_ON" }] }, include: { source: { select: { id: true, assigneeId: true, key: true } }, target: { select: { id: true, assigneeId: true, key: true } } } });
+      for (const d of links.map((l) => (l.sourceId === issue.id ? l.target : l.source))) await notify({ userIds: [d.assigneeId], kind: "dependency_blocked", title: `Dependency ${issue.key} is blocked`, body: `${d.key} depends on it`, link: `/issues/${issue.key}`, dedupeKey: `blocked:${issue.id}:${d.id}:${Date.now() / 86400000 | 0}` }, tx);
     }
     return updated;
   });
@@ -240,6 +266,7 @@ function pickAllowed(p: Prisma.IssueUncheckedUpdateInput) {
 export async function addComment(ctx: Ctx, idOrKey: string, text: string) {
   requirePermission(ctx, "issue:comment");
   const issue = await loadIssue(ctx, idOrKey);
+  if (issue.deletedAt) throw forbidden("Issue is deleted; restore it first");
   await assertProjectContributor(ctx, issue.projectId);
   const mentioned = await resolveMentions(ctx.workspaceId, text);
   return prisma.$transaction(async (tx) => {
@@ -255,6 +282,7 @@ export async function addComment(ctx: Ctx, idOrKey: string, text: string) {
 export async function logWork(ctx: Ctx, idOrKey: string, input: { minutes: number; workDate: Date; note?: string; remainingEstimateMin?: number }) {
   requirePermission(ctx, "issue:comment");
   const issue = await loadIssue(ctx, idOrKey);
+  if (issue.deletedAt) throw forbidden("Issue is deleted; restore it first");
   await assertProjectContributor(ctx, issue.projectId);
   return prisma.$transaction(async (tx) => {
     const w = await tx.workLog.create({ data: { issueId: issue.id, userId: ctx.user.id, minutes: input.minutes, workDate: input.workDate, note: input.note } });
@@ -269,10 +297,14 @@ export async function linkIssues(ctx: Ctx, sourceKey: string, targetKey: string,
   requirePermission(ctx, "issue:edit");
   const source = await loadIssue(ctx, sourceKey);
   const target = await loadIssue(ctx, targetKey);
+  if (source.deletedAt || target.deletedAt) throw forbidden("Issue is deleted; restore it first");
   await assertProjectContributor(ctx, source.projectId);
   if (type === "BLOCKS" || type === "DEPENDS_ON") {
-    const edges = (await prisma.issueLink.findMany({ where: { type: { in: ["BLOCKS", "DEPENDS_ON"] } }, select: { sourceId: true, targetId: true } })).map((e) => ({ from: e.sourceId, to: e.targetId }));
-    if (wouldCreateCycle(edges, source.id, target.id)) throw conflict("This link would create a circular dependency");
+    // Edges point from the issue that must finish first to the one that waits, whichever way the link was worded
+    const edge = (l: { type: string; sourceId: string; targetId: string }) => (l.type === "BLOCKS" ? { from: l.sourceId, to: l.targetId } : { from: l.targetId, to: l.sourceId });
+    const links = await prisma.issueLink.findMany({ where: { type: { in: ["BLOCKS", "DEPENDS_ON"] }, source: { project: { workspaceId: ctx.workspaceId } } }, select: { sourceId: true, targetId: true, type: true } });
+    const add = edge({ type, sourceId: source.id, targetId: target.id });
+    if (wouldCreateCycle(links.map(edge), add.from, add.to)) throw conflict("This link would create a circular dependency");
   } else if (source.id === target.id) throw badRequest("Cannot link an issue to itself");
   return prisma.$transaction(async (tx) => {
     const l = await tx.issueLink.create({ data: { sourceId: source.id, targetId: target.id, type } });
@@ -302,11 +334,11 @@ export async function cloneIssue(ctx: Ctx, idOrKey: string) {
     summary: `CLONE - ${src.summary}`.slice(0, 255), description: src.description ?? undefined, typeId: src.typeId,
     priority: src.priority as (typeof PRIORITIES)[number], assigneeId: src.assigneeId, parentId: src.parentId,
     storyPoints: src.storyPoints ? Number(src.storyPoints) : null, labels: src.labels, components: src.components,
-    dueDate: src.dueDate, startDate: src.startDate,
+    dueDate: src.dueDate, startDate: src.startDate, customFields: src.customFields as Record<string, unknown>,
   } as z.infer<typeof issueCreateSchema>);
 }
 
-/** Move to another project: new key in the target project; old key recorded in history (old keys never reused). */
+/** Move to another project with everything below it: new key in the target project; old key recorded in history (old keys never reused). */
 export async function moveIssue(ctx: Ctx, idOrKey: string, targetProject: string) {
   requirePermission(ctx, "issue:edit");
   const issue = await loadIssue(ctx, idOrKey);
@@ -318,14 +350,50 @@ export async function moveIssue(ctx: Ctx, idOrKey: string, targetProject: string
   const curStatus = await prisma.workflowStatus.findUniqueOrThrow({ where: { id: issue.statusId } });
   const mapped = await prisma.workflowStatus.findFirst({ where: { workflowId: destWf, name: curStatus.name } })
     ?? await prisma.workflowStatus.findFirstOrThrow({ where: { workflowId: destWf, isInitial: true } });
+  const destStatuses = await prisma.workflowStatus.findMany({ where: { workflowId: destWf }, orderBy: { sortOrder: "asc" } });
   return prisma.$transaction(async (tx) => {
-    const { issueCounter } = await tx.project.update({ where: { id: dest.id }, data: { issueCounter: { increment: 1 } }, select: { issueCounter: true } });
-    // The old key would be lost from the unique index; keep a tombstone record via history + audit.
-    const u = await tx.issue.update({ where: { id: issue.id }, data: { projectId: dest.id, number: issueCounter, key: `${dest.key}-${issueCounter}`, statusId: mapped.id, sprintId: null, parentId: null, fixVersionId: null } });
-    await tx.issueHistory.create({ data: { issueId: issue.id, userId: ctx.user.id, field: "moved", fromValue: issue.key, toValue: u.key } });
-    await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.moved", entityType: "Issue", entityId: issue.id, before: { key: issue.key }, after: { key: u.key }, ip: ctx.ip }, tx);
-    return u;
-  });
+    // Subtasks (and an epic's stories) move with their parent and stay under it
+    const ids = [issue.id];
+    for (let level = [issue.id]; level.length;) { level = (await tx.issue.findMany({ where: { parentId: { in: level }, projectId: issue.projectId }, orderBy: { number: "asc" }, select: { id: true } })).map((c) => c.id).filter((c) => !ids.includes(c)); ids.push(...level); }
+    let moved = issue;
+    for (const id of ids) {
+      const cur = await tx.issue.findUniqueOrThrow({ where: { id }, include: { status: true } });
+      const status = id === issue.id ? mapped : destStatuses.find((s) => s.name === cur.status.name) ?? destStatuses.find((s) => s.category === cur.status.category) ?? mapped;
+      const { issueCounter } = await tx.project.update({ where: { id: dest.id }, data: { issueCounter: { increment: 1 } }, select: { issueCounter: true } });
+      // The old key would be lost from the unique index; keep a tombstone record via history + audit.
+      const u = await tx.issue.update({ where: { id }, data: { projectId: dest.id, number: issueCounter, key: `${dest.key}-${issueCounter}`, statusId: status.id, sprintId: null, fixVersionId: null, ...(id === issue.id ? { parentId: null } : {}) } });
+      await tx.issueHistory.create({ data: { issueId: id, userId: ctx.user.id, field: "moved", fromValue: cur.key, toValue: u.key } });
+      await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.moved", entityType: "Issue", entityId: id, before: { key: cur.key }, after: { key: u.key }, ip: ctx.ip }, tx);
+      if (id === issue.id) moved = u;
+    }
+    return { ...moved, movedCount: ids.length };
+  }, { timeout: 30000 });
+}
+
+/** People may correct or remove what they wrote; issue:delete holders may remove any comment. */
+async function loadComment(ctx: Ctx, idOrKey: string, commentId: string) {
+  const issue = await loadIssue(ctx, idOrKey);
+  if (issue.deletedAt) throw forbidden("Issue is deleted; restore it first");
+  await assertProjectContributor(ctx, issue.projectId);
+  const c = await prisma.issueComment.findFirst({ where: { id: commentId, issueId: issue.id, deletedAt: null } });
+  if (!c) throw notFound("Comment");
+  return { issue, c };
+}
+export async function editComment(ctx: Ctx, idOrKey: string, commentId: string, text: string) {
+  requirePermission(ctx, "issue:comment");
+  const { issue, c } = await loadComment(ctx, idOrKey, commentId);
+  if (c.authorId !== ctx.user.id) throw forbidden("You can only edit your own comments");
+  const u = await prisma.issueComment.update({ where: { id: c.id }, data: { body: text } });
+  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "comment.edited", entityType: "Issue", entityId: issue.id, before: { body: c.body }, after: { body: text }, ip: ctx.ip });
+  return u;
+}
+export async function deleteComment(ctx: Ctx, idOrKey: string, commentId: string) {
+  requirePermission(ctx, "issue:comment");
+  const { issue, c } = await loadComment(ctx, idOrKey, commentId);
+  if (c.authorId !== ctx.user.id && !can(ctx, "issue:delete")) throw forbidden("You can only delete your own comments");
+  await prisma.issueComment.update({ where: { id: c.id }, data: { deletedAt: new Date() } });
+  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "comment.deleted", entityType: "Issue", entityId: issue.id, before: { body: c.body, authorId: c.authorId }, ip: ctx.ip });
+  return { ok: true };
 }
 
 export async function getIssueDetail(ctx: Ctx, idOrKey: string) {
@@ -365,6 +433,7 @@ export async function recordReview(ctx: Ctx, idOrKey: string, decision: "APPROVE
   const issue = await loadIssue(ctx, idOrKey);
   if (issue.assigneeId === ctx.user.id && !ctx.permissions.includes("*")) throw forbidden("The assignee cannot review their own work");
   if (!can(ctx, "issue:transition")) throw forbidden();
+  await assertProjectContributor(ctx, issue.projectId);
   await prisma.issueHistory.create({ data: { issueId: issue.id, userId: ctx.user.id, field: "review", toValue: decision } });
   return { ok: true };
 }

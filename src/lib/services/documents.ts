@@ -4,7 +4,8 @@ import { can, requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
 import { badRequest, forbidden, notFound } from "../errors";
 import { putObject, validateUpload, safeName } from "../storage";
-import { loadProject, assertProjectContributor, canManageProject } from "./access";
+import { patchOf } from "../validation";
+import { ARCHIVED, loadProject, assertProjectContributor, canManageProject } from "./access";
 
 export const DOC_CATEGORIES = ["Business Case", "Project Charter", "Project Plan", "Requirements", "Architecture Documents", "Test Plans", "Status Reports", "Risk Register", "Change Requests", "Meeting Minutes", "Closure Report", "Lessons Learned", "Other"] as const;
 
@@ -83,6 +84,7 @@ export async function setDocumentStatus(ctx: Ctx, id: string, status: "DRAFT" | 
 export async function deleteDocument(ctx: Ctx, id: string) {
   const { d, p } = await loadDoc(ctx, id);
   if (!canManageProject(ctx, p) && !can(ctx, "document:manage")) throw forbidden("Only the project manager or document managers can delete documents");
+  if (p.archivedAt) throw forbidden(ARCHIVED);
   if (d.status === "APPROVED") throw badRequest("Approved documents are records and cannot be deleted");
   await prisma.document.delete({ where: { id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "document.deleted", entityType: "Document", entityId: id, before: { title: d.title, versions: d.versions.length }, ip: ctx.ip });
@@ -108,13 +110,23 @@ export async function traceability(ctx: Ctx, projectKey: string) {
   });
 }
 
-export async function upsertRequirement(ctx: Ctx, projectKey: string, b: z.infer<typeof requirementSchema>, id?: string) {
+export const requirementPatchSchema = patchOf(requirementSchema);
+
+export async function createRequirement(ctx: Ctx, projectKey: string, b: z.infer<typeof requirementSchema>) {
   const p = await loadProject(ctx, projectKey);
   await assertProjectContributor(ctx, p.id);
-  const r = id
-    ? await prisma.requirement.update({ where: { id: (await prisma.requirement.findFirstOrThrow({ where: { id, projectId: p.id } })).id }, data: b })
-    : await prisma.requirement.create({ data: { ...b, projectId: p.id } });
-  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: id ? "requirement.updated" : "requirement.created", entityType: "Requirement", entityId: r.id, after: b, ip: ctx.ip });
+  const r = await prisma.requirement.create({ data: { ...b, projectId: p.id } });
+  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "requirement.created", entityType: "Requirement", entityId: r.id, after: b, ip: ctx.ip });
+  return r;
+}
+/** Only the fields that were sent change. */
+export async function updateRequirement(ctx: Ctx, projectKey: string, id: string, b: z.infer<typeof requirementPatchSchema>) {
+  const p = await loadProject(ctx, projectKey);
+  await assertProjectContributor(ctx, p.id);
+  const before = await prisma.requirement.findFirst({ where: { id, projectId: p.id } });
+  if (!before) throw notFound("Requirement");
+  const r = await prisma.requirement.update({ where: { id }, data: b });
+  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "requirement.updated", entityType: "Requirement", entityId: r.id, before: Object.fromEntries(Object.keys(b).map((k) => [k, (before as Record<string, unknown>)[k]])), after: b, ip: ctx.ip });
   return r;
 }
 

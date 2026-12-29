@@ -44,6 +44,7 @@ model Workspace {
   resources      Resource[]
   customFields   CustomField[]
   savedFilters   SavedFilter[]
+  savedReports   SavedReport[]
   auditLogs      AuditLog[]
   techConnections TechConnection[]
   integrations   IntegrationAccount[]
@@ -59,6 +60,8 @@ model User {
   passwordHash   String
   jobTitle       String?
   avatarUrl      String?
+  avatarKey      String?   // storage key of the uploaded picture
+  notificationPrefs Json   @default("{}") // { muted: [kind], email: boolean }
   locale         String    @default("en")
   isActive       Boolean   @default(true)
   isPlatformAdmin Boolean  @default(false)
@@ -779,6 +782,10 @@ model Approval {
   comment    String?
   decidedAt  DateTime?
   createdAt  DateTime @default(now())
+  supersededAt DateTime? // set when the gate is submitted again; earlier rounds stay as history
+
+  @@index([gateId])
+  @@index([changeRequestId])
 }
 
 model ChangeRequest {
@@ -800,6 +807,8 @@ model ChangeRequest {
   decidedAt    DateTime?
   createdAt    DateTime @default(now())
   approvals    Approval[]
+
+  @@unique([projectId, number])
 }
 
 // ───────────────────────── RAID ─────────────────────────
@@ -822,6 +831,8 @@ model Risk {
   status      String   @default("OPEN") // OPEN | MITIGATING | CLOSED
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@unique([projectId, number])
 }
 
 model RaidItem {
@@ -1075,4 +1086,17 @@ model IntegrationAccount {
   config      Json     // non-secret config: host, port, secure, user, bucket, region...
   secretEnc   String?
   createdAt   DateTime @default(now())
+}
+
+model SavedReport {
+  id          String   @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  ownerId     String
+  name        String
+  config      Json     // { report: string, params: object }
+  shared      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, ownerId])
 }

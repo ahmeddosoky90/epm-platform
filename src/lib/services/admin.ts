@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isoDate, isRealDate } from "../validation";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { can, hashPassword, requirePermission, validatePassword, type Ctx } from "../auth";
@@ -11,6 +12,13 @@ import { PERMISSIONS } from "../rbac/permissions";
 const isSuper = (ctx: Ctx) => ctx.permissions.includes("*");
 const PERM_KEYS = ["*", ...Object.keys(PERMISSIONS)] as [string, ...string[]];
 
+/**
+ * Rights that control the platform itself. A user administrator may hand out everyday roles (project, finance, approvals)
+ * without holding those rights, but never administration rights beyond their own.
+ */
+const isAdminRight = (p: string) => p === "*" || /^(admin|tech|integration|audit):/.test(p);
+const beyond = (ctx: Ctx, perms: string[]) => (isSuper(ctx) ? [] : perms.filter((p) => isAdminRight(p) && !ctx.permissions.includes(p)));
+
 // ───────── Users ─────────
 export const userCreateSchema = z.object({
   email: z.string().trim().toLowerCase().email(), name: z.string().trim().min(2).max(120), jobTitle: z.string().max(80).optional(),
@@ -22,7 +30,8 @@ async function assertRoleAssignable(ctx: Ctx, roleId: string) {
   if (!role) throw badRequest("Unknown role");
   // Nobody can hand out more power than they hold
   if (role.permissions.includes("*") && !isSuper(ctx)) throw forbidden("Only a super user can assign a super-user role");
-  if (!isSuper(ctx) && role.permissions.some((p) => !ctx.permissions.includes(p))) throw forbidden("You cannot assign a role with permissions you do not have");
+  const above = beyond(ctx, role.permissions);
+  if (above.length) throw forbidden(`You cannot assign a role with administration rights you do not have (${above.join(", ")})`);
   return role;
 }
 
@@ -83,6 +92,7 @@ export const roleSchema = z.object({ name: z.string().trim().min(2).max(60), des
 export async function createRole(ctx: Ctx, b: z.infer<typeof roleSchema>) {
   requirePermission(ctx, "admin:roles");
   if (b.permissions.includes("*") && !isSuper(ctx)) throw forbidden("Only a super user can create a super-user role");
+  if (beyond(ctx, b.permissions).length) throw forbidden("You cannot give a role administration rights you do not have");
   const key = b.name.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
   if (await prisma.role.findFirst({ where: { workspaceId: ctx.workspaceId, key } })) throw conflict("A role with that name exists");
   const r = await prisma.role.create({ data: { ...b, key, workspaceId: ctx.workspaceId, isSystem: false } });
@@ -95,6 +105,10 @@ export async function updateRole(ctx: Ctx, id: string, b: Partial<z.infer<typeof
   const r = await prisma.role.findFirst({ where: { id, workspaceId: ctx.workspaceId } });
   if (!r) throw notFound("Role");
   if (r.permissions.includes("*") || b.permissions?.includes("*")) { if (!isSuper(ctx)) throw forbidden("Only a super user can change super-user roles"); if (r.isSystem && b.permissions && !b.permissions.includes("*")) throw badRequest("The super-user role must keep full access"); }
+  if (!isSuper(ctx)) {
+    if (r.key === ctx.roleKey) throw forbidden("You cannot change your own role. Ask a super user.");
+    if (beyond(ctx, [...r.permissions, ...(b.permissions ?? [])]).length) throw forbidden("You cannot change a role with administration rights you do not have");
+  }
   const u = await prisma.role.update({ where: { id }, data: b });
   if (b.permissions) await prisma.session.deleteMany({ where: { workspaceId: ctx.workspaceId, user: { memberships: { some: { roleId: id, workspaceId: ctx.workspaceId } } }, NOT: { id: ctx.sessionId } } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "role.updated", entityType: "Role", entityId: id, before: { name: r.name, permissions: r.permissions }, after: b, ip: ctx.ip });
@@ -179,8 +193,8 @@ export async function updateSettings(ctx: Ctx, b: z.infer<typeof settingsSchema>
 
 /** One endpoint for the small configuration lists, each with its own validation and permission. */
 export const configSchema = z.discriminatedUnion("entity", [
-  z.object({ entity: z.literal("holiday"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), name: z.string().max(80).optional() }),
-  z.object({ entity: z.literal("exchangeRate"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), currency: z.string().length(3).toUpperCase().optional(), rateToBase: z.string().regex(/^\d+(\.\d{1,6})?$/).optional(), effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
+  z.object({ entity: z.literal("holiday"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), date: isoDate.optional(), name: z.string().max(80).optional() }),
+  z.object({ entity: z.literal("exchangeRate"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), currency: z.string().length(3).toUpperCase().optional(), rateToBase: z.string().regex(/^\d+(\.\d{1,6})?$/).optional(), effectiveDate: isoDate.optional() }),
   z.object({ entity: z.literal("lifecycleStage"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().max(60).optional(), requiresApproval: z.boolean().optional(), sortOrder: z.number().int().optional() }),
   z.object({ entity: z.literal("gate"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().max(80).optional(), checklist: z.array(z.string().max(120)).max(30).optional(), approverRoles: z.array(z.string().max(40)).max(8).optional(), validityDays: z.number().int().min(1).max(3650).nullable().optional() }),
   z.object({ entity: z.literal("criterion"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().max(60).optional(), weight: z.number().min(0).max(100).optional() }),
@@ -237,13 +251,15 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
 
 export async function auditQuery(ctx: Ctx, f: { q?: string; eventType?: string; userId?: string; entityType?: string; from?: string; to?: string; page?: number }) {
   requirePermission(ctx, "audit:view");
+  for (const [k, v] of [["from", f.from], ["to", f.to]] as const) if (v && !isRealDate(v)) throw badRequest(`Enter a real date for "${k}" (YYYY-MM-DD)`);
+  if (f.from && f.to && f.from > f.to) throw badRequest("The start date is after the end date");
   const where: Prisma.AuditLogWhereInput = {
     workspaceId: ctx.workspaceId,
     ...(f.eventType ? { eventType: { startsWith: f.eventType } } : {}), ...(f.userId ? { userId: f.userId } : {}), ...(f.entityType ? { entityType: f.entityType } : {}),
     ...(f.from || f.to ? { createdAt: { ...(f.from ? { gte: new Date(f.from) } : {}), ...(f.to ? { lte: new Date(f.to + "T23:59:59Z") } : {}) } } : {}),
-    ...(f.q ? { OR: [{ entityId: f.q }, { eventType: { contains: f.q } }] } : {}),
+    ...(f.q ? { OR: [{ entityId: f.q }, { eventType: { contains: f.q, mode: "insensitive" } }] } : {}),
   };
-  const page = Math.max(1, f.page ?? 1);
+  const page = Number.isFinite(f.page) ? Math.min(100000, Math.max(1, Math.floor(f.page!))) : 1;
   const [items, total] = await Promise.all([prisma.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, take: 50, skip: (page - 1) * 50 }), prisma.auditLog.count({ where })]);
   const users = await prisma.user.findMany({ where: { id: { in: [...new Set(items.map((i) => i.userId).filter(Boolean) as string[])] } }, select: { id: true, name: true } });
   return { items, total, page, users: Object.fromEntries(users.map((u) => [u.id, u.name])), canExport: can(ctx, "report:export") };

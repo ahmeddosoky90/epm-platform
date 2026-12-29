@@ -4,12 +4,14 @@ import { requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
 import { badRequest, notFound } from "../errors";
 import { D } from "../calc/money";
+import { isRealDate } from "../validation";
 import { criticalPath, linkCreatesCycle, rollUp } from "../calc/schedule";
 import { parseMspdi, parentsByOutline, buildMspdi, MspdiError } from "../msproject/mspdi";
 import { loadProject } from "./access";
+import { workspaceCalendar } from "./resources";
 
 const DAY = 86400000;
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}/).transform((v) => new Date(v.slice(0, 10) + "T00:00:00Z"));
+const day = z.string().refine((v) => isRealDate(v.slice(0, 10)), "Enter a real date (YYYY-MM-DD)").transform((v) => new Date(v.slice(0, 10) + "T00:00:00Z"));
 
 export const taskSchema = z.object({
   name: z.string().trim().min(1).max(300), parentId: z.string().uuid().nullable().optional(), start: day, finish: day,
@@ -38,14 +40,15 @@ async function loadTask(ctx: Ctx, taskId: string) {
 /** Plan with CPM results, roll-ups, baselines and variance. Read access = project visibility. */
 export async function getPlan(ctx: Ctx, projectKey: string) {
   const p = await loadProject(ctx, projectKey, { allowArchived: true });
-  const [raw, deps, baselines] = await Promise.all([
+  const [raw, deps, baselines, cal] = await Promise.all([
     prisma.planTask.findMany({ where: { projectId: p.id }, orderBy: { sortOrder: "asc" } }),
     prisma.taskDependency.findMany({ where: { predecessor: { projectId: p.id } } }),
     prisma.baseline.findMany({ where: { projectId: p.id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true, createdAt: true } }),
+    workspaceCalendar(ctx.workspaceId),
   ]);
   const hasKids = new Set(raw.filter((t) => t.parentId).map((t) => t.parentId!));
   const tasks = rollUp(raw.map((t) => ({ ...t, isSummary: t.isSummary || hasKids.has(t.id) })));
-  const cpm = tasks.length ? criticalPath(tasks, deps.map((d) => ({ ...d, lagDays: Number(d.lagDays) }))) : new Map();
+  const cpm = tasks.length ? criticalPath(tasks, deps.map((d) => ({ ...d, lagDays: Number(d.lagDays) })), cal) : new Map();
   const now = Date.now();
   const out = tasks.map((t) => {
     const c = cpm.get(t.id);

@@ -2,13 +2,16 @@ import Link from "next/link";
 import { requireCtx, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { auditQuery } from "@/lib/services/admin";
+import { AppError } from "@/lib/errors";
 import { dateTime } from "@/lib/format";
 
 type SP = Record<string, string | undefined>;
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SP> }) {
   const ctx = await requireCtx(); pagePermission(ctx, "audit:view");
   const sp = await searchParams;
-  const r = await auditQuery(ctx, { q: sp.q, eventType: sp.eventType, userId: sp.userId, entityType: sp.entityType, from: sp.from, to: sp.to, page: Number(sp.page ?? 1) });
+  let error: string | null = null;
+  const query = (f: SP) => auditQuery(ctx, { q: f.q, eventType: f.eventType, userId: f.userId, entityType: f.entityType, from: f.from, to: f.to, page: Number(f.page ?? 1) });
+  const r = await query(sp).catch((e) => { if (!(e instanceof AppError)) throw e; error = e.message; return query({}); });
   const [users, types] = await Promise.all([
     prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId }, include: { user: { select: { id: true, name: true } } } }),
     prisma.auditLog.groupBy({ by: ["entityType"], where: { workspaceId: ctx.workspaceId }, _count: true }),
@@ -25,6 +28,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       <button className="btn-primary">Filter</button>
       {r.canExport && <a className="btn-secondary" href={`/api/admin/audit${qs({ format: "xlsx", page: undefined })}`}>Export Excel</a>}
     </form>
+    {error && <p role="alert" className="card p-3 mb-3 text-sm text-[#ff3b30]">{error}. Showing all events instead.</p>}
     <p className="text-xs muted mb-2">{r.total.toLocaleString()} events. The log is append-only: the database rejects updates and deletes.</p>
     <div className="card overflow-x-auto"><table className="table">
       <thead><tr><th>Time</th><th>User</th><th>Event</th><th>Entity</th><th>IP</th><th>Change</th></tr></thead>
