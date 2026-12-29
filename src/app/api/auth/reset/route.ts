@@ -5,6 +5,7 @@ import { randomToken, sha256 } from "@/lib/crypto";
 import { checkOrigin, errorResponse } from "@/lib/api";
 import { hashPassword, validatePassword } from "@/lib/auth";
 import { mailConfigured, sendMail } from "@/lib/integrations/mail";
+import { CLIENT_IP_HEADER } from "@/lib/client-ip";
 import { rateLimit } from "@/lib/rate-limit";
 import { AppError } from "@/lib/errors";
 import { audit } from "@/lib/audit";
@@ -13,7 +14,7 @@ import { audit } from "@/lib/audit";
 export async function POST(req: NextRequest) {
   try {
     checkOrigin(req);
-    const ip = req.headers.get("x-forwarded-for") ?? "local";
+    const ip = req.headers.get(CLIENT_IP_HEADER) ?? "local";
     if (!rateLimit(`reset:${ip}`, 5, 15 * 60_000)) throw new AppError(429, "RATE_LIMITED", "Too many requests");
     const { email } = z.object({ email: z.string().email() }).parse(await req.json());
     const u = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });

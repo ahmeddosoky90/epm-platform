@@ -67,7 +67,7 @@ export function parseMspdi(xml: string): MspProject {
   if (!tasks.length) throw new MspdiError("The file contains no tasks");
   const uids = new Set(tasks.map((t) => t.uid));
   const valid = links.filter((l) => uids.has(l.predecessorUid) && uids.has(l.successorUid));
-  if (valid.length < links.length) warnings.push(`${links.length - valid.length} dependency link(s) referenced missing tasks and were ignored`);
+  if (valid.length < links.length) warnings.push(`Dependency links to missing tasks, ignored: ${links.length - valid.length}`);
   return { name: p.Title ?? p.Name ?? null, startDate: date(p.StartDate), finishDate: date(p.FinishDate), minutesPerDay, tasks, links: valid, warnings };
 }
 

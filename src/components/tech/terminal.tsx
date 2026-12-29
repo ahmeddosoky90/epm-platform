@@ -2,9 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { apiFetch } from "@/lib/client";
+import { useT } from "@/components/i18n";
 
 /** Browser SSH terminal: xterm.js ⇄ WebSocket (/ws/ssh) ⇄ ssh2 on the server. */
 export function Terminal({ connectionId, onClose }: { connectionId: string; onClose: () => void }) {
+  const tr = useT();
   const el = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");
   useEffect(() => {
@@ -35,11 +37,11 @@ export function Terminal({ connectionId, onClose }: { connectionId: string; onCl
     return () => { disposed = true; cleanup(); };
   }, [connectionId]);
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" role="dialog" aria-label="SSH terminal">
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" role="dialog" aria-label={tr("SSH terminal")}>
       <div className="w-full max-w-6xl rounded-xl overflow-hidden shadow-2xl bg-[#1c1c1e]">
         <div className="flex items-center gap-2 px-3 h-9 bg-[#2c2c2e] text-xs text-white/70">
-          <button className="h-3 w-3 rounded-full bg-[#ff5f57]" onClick={onClose} aria-label="Close terminal" /><span className="h-3 w-3 rounded-full bg-[#febc2e]" /><span className="h-3 w-3 rounded-full bg-[#28c840]" />
-          <span className="ms-2">SSH · {state}</span><span className="ms-auto">Session is audited. Closes after 30 minutes idle.</span>
+          <button className="h-3 w-3 rounded-full bg-[#ff5f57]" onClick={onClose} aria-label={tr("Close terminal")} /><span className="h-3 w-3 rounded-full bg-[#febc2e]" /><span className="h-3 w-3 rounded-full bg-[#28c840]" />
+          <span className="ms-2">{tr("SSH · {0}", state)}</span><span className="ms-auto">{tr("Session is audited. Closes after 30 minutes idle.")}</span>
         </div>
         <div ref={el} className="h-[70vh] p-2" />
       </div>

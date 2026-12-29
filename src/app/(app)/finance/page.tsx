@@ -4,18 +4,20 @@ import { prisma } from "@/lib/db";
 import { portfolioSummary } from "@/lib/services/metrics";
 import { PageHeader, Stat, Card, Health, Empty } from "@/components/ui/bits";
 import { Bars, Combo, Donut } from "@/components/charts/charts";
-import { money } from "@/lib/format";
+import { PrintButton } from "@/components/ui/print-button";
 import { D } from "@/lib/calc/money";
+import { getT } from "@/lib/i18n-server";
 
 type SP = Record<string, string | undefined>;
 
 /** Workspace financial dashboard: investment, FY comparison, cost centres, variance league table. */
 export default async function FinancePage({ searchParams }: { searchParams: Promise<SP> }) {
+  const tr = await getT();
   const ctx = await requireCtx(); pagePermission(ctx, "finance:view");
   const sp = await searchParams;
   const s = await portfolioSummary(ctx, sp.portfolio ? { portfolioId: sp.portfolio } : {});
   const ids = s.projects.map((p) => p.id);
-  const c = ctx.workspace.currency; const M = (v: unknown) => money(v, c, "en", true);
+  const c = ctx.workspace.currency; const M = (v: unknown) => tr.money(v, c, "en", true);
   const [fyLines, tx, byCC, portfolios] = await Promise.all([
     prisma.budgetLine.groupBy({ by: ["fiscalYear"], where: { projectId: { in: ids } }, _sum: { proposed: true, approved: true, forecast: true }, orderBy: { fiscalYear: "asc" } }),
     prisma.financialTransaction.findMany({ where: { projectId: { in: ids } }, select: { kind: true, expenseType: true, amountBase: true, txDate: true, costCenter: true, category: true } }),
@@ -49,29 +51,29 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
   const overBudget = league.filter((p) => p.fin.eac.greaterThan(p.fin.approved));
 
   return (<>
-    <PageHeader title="Financials" subtitle={`All amounts in ${c}. Foreign-currency transactions are converted at the rate effective on their date.`}
-      actions={<div className="flex gap-2">
-        <form method="get"><select name="portfolio" defaultValue={sp.portfolio ?? ""} className="input !w-auto" aria-label="Portfolio"><option value="">All portfolios</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select> <button className="btn-secondary">Filter</button></form>
-        {can(ctx, "report:export") && <a className="btn-secondary" href="/api/export/projects?format=xlsx">Export</a>}
+    <PageHeader title={tr("Financials")} subtitle={tr("All amounts in {0}. Foreign-currency transactions are converted at the rate effective on their date.", c)}
+      actions={<div className="flex flex-wrap gap-2 print:hidden"><PrintButton />
+        <form method="get"><select name="portfolio" defaultValue={sp.portfolio ?? ""} className="input !w-auto" aria-label={tr("Portfolio")}><option value="">{tr("All portfolios")}</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select> <button className="btn-secondary">{tr("Filter")}</button></form>
+        {can(ctx, "report:export") && <a className="btn-secondary" href="/api/export/projects?format=xlsx">{tr("Export")}</a>}
       </div>} />
-    {!ids.length ? <Empty title="No projects in scope" /> : <>
+    {!ids.length ? <Empty title={tr("No projects in scope")} /> : <>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
-        <Stat label="Approved budget" value={M(s.totals.approved)} />
-        <Stat label="Actual spend" value={M(s.totals.actual)} sub={`${s.totals.approved.isZero() ? 0 : Math.round(Number(s.totals.actual.div(s.totals.approved)) * 100)}% of approved`} />
-        <Stat label="Committed" value={M(s.totals.committed)} />
-        <Stat label="Forecast at completion" value={M(s.totals.forecast)} tone={s.totals.forecast.greaterThan(s.totals.approved) ? "#ff3b30" : "#34c759"} />
-        <Stat label="Variance (approved − EAC)" value={M(s.totals.approved.minus(s.totals.forecast))} tone={s.totals.approved.lessThan(s.totals.forecast) ? "#ff3b30" : "#34c759"} />
-        <Stat label="Projects over budget" value={overBudget.length} tone={overBudget.length ? "#ff3b30" : "#34c759"} sub={`of ${league.length} with a budget`} />
+        <Stat label={tr("Approved budget")} value={M(s.totals.approved)} />
+        <Stat label={tr("Actual spend")} value={M(s.totals.actual)} sub={tr("{0}% of approved", s.totals.approved.isZero() ? 0 : Math.round(Number(s.totals.actual.div(s.totals.approved)) * 100))} />
+        <Stat label={tr("Committed")} value={M(s.totals.committed)} />
+        <Stat label={tr("Forecast at completion")} value={M(s.totals.forecast)} tone={s.totals.forecast.greaterThan(s.totals.approved) ? "#ff3b30" : "#34c759"} />
+        <Stat label={tr("Variance (approved − EAC)")} value={M(s.totals.approved.minus(s.totals.forecast))} tone={s.totals.approved.lessThan(s.totals.forecast) ? "#ff3b30" : "#34c759"} />
+        <Stat label={tr("Projects over budget")} value={overBudget.length} tone={overBudget.length ? "#ff3b30" : "#34c759"} sub={tr("of {0} with a budget", league.length)} />
       </div>
       <div className="grid lg:grid-cols-3 gap-4 mb-4">
-        <Card title="Fiscal year comparison" className="lg:col-span-2">{fy.length ? <Bars data={fy} height={240} bars={[{ key: "Proposed", color: "#d1d1d6" }, { key: "Approved", color: "#8e8e93" }, { key: "Forecast", color: "#ff9f0a" }, { key: "Actual", color: "#0a84ff" }]} /> : <Empty title="No budget lines yet" />}</Card>
-        <Card title="Actual spend by category">{byCategory.length ? <Donut data={byCategory} height={200} /> : <Empty title="No actuals recorded" />}</Card>
+        <Card title={tr("Fiscal year comparison")} className="lg:col-span-2">{fy.length ? <Bars data={fy} height={240} bars={[{ key: "Proposed", color: "#d1d1d6" }, { key: "Approved", color: "#8e8e93" }, { key: "Forecast", color: "#ff9f0a" }, { key: "Actual", color: "#0a84ff" }]} /> : <Empty title={tr("No budget lines yet")} />}</Card>
+        <Card title={tr("Actual spend by category")}>{byCategory.length ? <Donut data={byCategory} height={200} /> : <Empty title={tr("No actuals recorded")} />}</Card>
       </div>
-      <Card title="Monthly spend" className="mb-4">{monthly.length ? <Combo data={monthly} height={240} bars={[{ key: "Actual", color: "#0a84ff" }, { key: "Committed", color: "#c7c7cc" }]} lines={[{ key: "Cumulative", color: "#5856d6" }]} /> : <Empty title="No transactions recorded" />}</Card>
+      <Card title={tr("Monthly spend")} className="mb-4">{monthly.length ? <Combo data={monthly} height={240} bars={[{ key: "Actual", color: "#0a84ff" }, { key: "Committed", color: "#c7c7cc" }]} lines={[{ key: "Cumulative", color: "#5856d6" }]} /> : <Empty title={tr("No transactions recorded")} />}</Card>
       <div className="grid lg:grid-cols-2 gap-4">
-        <Card title="Cost centre report" pad={false}><table className="table"><thead><tr><th>Cost centre</th><th className="text-end">Approved</th><th className="text-end">Forecast</th><th className="text-end">Actual</th><th className="text-end">Variance</th></tr></thead>
-          <tbody>{cc.map((r) => <tr key={r.k}><td>{r.k}</td><td className="text-end">{M(r.approved)}</td><td className="text-end">{M(r.forecast)}</td><td className="text-end">{M(r.actual)}</td><td className="text-end" style={{ color: r.variance < 0 ? "#ff3b30" : undefined }}>{M(r.variance)}</td></tr>)}</tbody></table></Card>
-        <Card title="Budget variance by project" pad={false}><table className="table"><thead><tr><th>Project</th><th>Health</th><th className="text-end">Approved</th><th className="text-end">EAC</th><th className="text-end">Variance</th><th>CPI</th></tr></thead>
+        <Card title={tr("Cost centre report")} pad={false}><table className="table"><thead><tr><th>{tr("Cost centre")}</th><th className="text-end">{tr("Approved")}</th><th className="text-end">{tr("Forecast")}</th><th className="text-end">{tr("Actual")}</th><th className="text-end">{tr("Variance")}</th></tr></thead>
+          <tbody>{cc.map((r) => <tr key={r.k}><td>{r.k === "Unassigned" ? tr(r.k) : r.k}</td><td className="text-end">{M(r.approved)}</td><td className="text-end">{M(r.forecast)}</td><td className="text-end">{M(r.actual)}</td><td className="text-end" style={{ color: r.variance < 0 ? "#ff3b30" : undefined }}>{M(r.variance)}</td></tr>)}</tbody></table></Card>
+        <Card title={tr("Budget variance by project")} pad={false}><table className="table"><thead><tr><th>{tr("Project")}</th><th>{tr("Health")}</th><th className="text-end">{tr("Approved")}</th><th className="text-end">{tr("EAC")}</th><th className="text-end">{tr("Variance")}</th><th>{tr("CPI")}</th></tr></thead>
           <tbody>{league.map((p) => { const v = p.fin.approved.minus(p.fin.eac); return <tr key={p.id}><td><Link className="text-accent" href={`/projects/${p.key}/finance`}>{p.key}</Link> <span className="text-xs muted">{p.name}</span></td><td><Health h={p.health} /></td><td className="text-end">{M(p.fin.approved)}</td><td className="text-end">{M(p.fin.eac)}</td><td className="text-end" style={{ color: v.isNegative() ? "#ff3b30" : "#34c759" }}>{M(v)}</td><td>{p.fin.cpi?.toString() ?? "—"}</td></tr>; })}</tbody></table></Card>
       </div>
     </>}

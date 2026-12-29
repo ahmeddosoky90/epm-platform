@@ -4,13 +4,15 @@ import { api } from "@/lib/api";
 import { loadIssue, assertProjectContributor } from "@/lib/services/access";
 import { requirePermission } from "@/lib/auth";
 import { putObject, getObject, validateUpload, safeName } from "@/lib/storage";
-import { badRequest, notFound } from "@/lib/errors";
+import { contentDisposition, readForm } from "@/lib/http";
+import { badRequest, forbidden, notFound } from "@/lib/errors";
 import { audit } from "@/lib/audit";
 
 export const POST = api(async (req, ctx, p) => {
   requirePermission(ctx, "issue:comment");
   const issue = await loadIssue(ctx, p.id); await assertProjectContributor(ctx, issue.projectId);
-  const form = await req.formData(); const file = form.get("file");
+  if (issue.deletedAt) throw forbidden("Issue is deleted; restore it first");
+  const form = await readForm(req); const file = form.get("file");
   if (!(file instanceof File)) throw badRequest("Missing file");
   const bytes = Buffer.from(await file.arrayBuffer());
   validateUpload(file.name, bytes);
@@ -26,5 +28,5 @@ export const GET = api(async (req, ctx, p) => {
   const a = await prisma.attachment.findFirst({ where: { id: req.nextUrl.searchParams.get("attachmentId") ?? "", issueId: issue.id } });
   if (!a) throw notFound("Attachment");
   const bytes = await getObject(a.storageKey);
-  return new NextResponse(new Uint8Array(bytes), { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${a.fileName}"`, "X-Content-Type-Options": "nosniff" } });
+  return new NextResponse(new Uint8Array(bytes), { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": contentDisposition("attachment", a.fileName), "X-Content-Type-Options": "nosniff" } });
 });

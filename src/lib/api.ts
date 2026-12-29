@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { AppError, badRequest } from "./errors";
 import { requireCtx, type Ctx } from "./auth";
 import { rateLimit } from "./rate-limit";
+import { CLIENT_IP_HEADER } from "./client-ip";
 
 type RouteCtx = { params: Promise<Record<string, string>> };
 type Handler = (req: NextRequest, ctx: Ctx, params: Record<string, string>) => Promise<unknown>;
@@ -17,7 +18,7 @@ export function api(handler: Handler, opts: { public?: false } = {}) {
   return async (req: NextRequest, rc: RouteCtx) => {
     try {
       checkOrigin(req);
-      const ip = req.headers.get("x-forwarded-for")?.split(",")[0] ?? "local";
+      const ip = req.headers.get(CLIENT_IP_HEADER) ?? "local";
       if (!rateLimit(`api:${ip}`, 600, 60_000)) throw new AppError(429, "RATE_LIMITED", "Too many requests");
       const ctx = await requireCtx();
       const params = rc?.params ? await rc.params : {};
@@ -48,6 +49,7 @@ export function errorResponse(e: unknown) {
   if (e instanceof ZodError) return NextResponse.json({ error: { code: "VALIDATION", message: "Invalid input", details: e.flatten() } }, { status: 422 });
   if (e instanceof Prisma.PrismaClientKnownRequestError) {
     if (e.code === "P2002") return NextResponse.json({ error: { code: "CONFLICT", message: `Already exists: ${(e.meta?.target as string[] | undefined)?.join(", ") ?? "unique value"}` } }, { status: 409 });
+    if (e.code === "P2020" || e.code === "P2033") return NextResponse.json({ error: { code: "VALIDATION", message: "A number is too large" } }, { status: 422 });
     if (e.code === "P2025") return NextResponse.json({ error: { code: "NOT_FOUND", message: "Record not found" } }, { status: 404 });
   }
   console.error("[api] unhandled", e);
@@ -62,7 +64,8 @@ export async function body<T>(req: NextRequest, schema: ZodSchema<T>): Promise<T
 
 export function pageParams(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  const take = Math.min(Math.max(Number(sp.get("pageSize") ?? 50), 1), 200);
-  const page = Math.max(Number(sp.get("page") ?? 1), 1);
+  const int = (v: string | null, fallback: number, max: number) => { const n = Math.floor(Number(v ?? fallback)); return Number.isFinite(n) ? Math.min(Math.max(n, 1), max) : fallback; };
+  const take = int(sp.get("pageSize"), 50, 200);
+  const page = int(sp.get("page"), 1, 1_000_000);
   return { take, skip: (page - 1) * take, page };
 }

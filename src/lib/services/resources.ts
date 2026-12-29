@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isoDate } from "../validation";
 import { prisma } from "../db";
 import { requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
@@ -6,8 +7,8 @@ import { badRequest, notFound } from "../errors";
 import { capacityForPeriod, type Calendar } from "../calc/capacity";
 import { projectScope } from "./access";
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).transform((v) => new Date(v + "T00:00:00Z"));
-const dec = z.union([z.number(), z.string()]).transform((v) => String(v)).refine((v) => /^\d+(\.\d{1,2})?$/.test(v), "Must be a non-negative amount");
+const day = isoDate.transform((v) => new Date(v + "T00:00:00Z"));
+const dec = z.union([z.number(), z.string()]).transform((v) => String(v)).refine((v) => /^\d{1,8}(\.\d{1,2})?$/.test(v), "Must be a non-negative amount below 100 million");
 
 export const resourceSchema = z.object({
   name: z.string().trim().min(2).max(120), userId: z.string().uuid().nullable().optional(), departmentId: z.string().uuid().nullable().optional(),

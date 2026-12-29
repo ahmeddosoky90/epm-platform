@@ -15,7 +15,7 @@ export function evaluateTransition(
   if (t.fromStatusId && t.fromStatusId !== issue.statusId) errors.push(`Transition "${t.name}" is not available from the current status`);
   if (!actor.isSuper && t.allowedRoles.length && !t.allowedRoles.includes(actor.roleKey)) errors.push(`Your role cannot perform "${t.name}"`);
   if (!actor.isSuper && t.conditions.assigneeOnly && issue.assigneeId !== actor.userId) errors.push("Only the assignee can perform this transition");
-  if (t.conditions.noOpenBlockers && ctx.openBlockers > 0) errors.push(`Issue has ${ctx.openBlockers} unresolved blocker(s)`);
+  if (t.conditions.noOpenBlockers && ctx.openBlockers > 0) errors.push(`Unresolved blockers on this issue: ${ctx.openBlockers}`);
   if (t.conditions.requireApproval && !ctx.approved) errors.push("Reviewer approval is required before this transition");
   const merged = { ...issue, ...(ctx.patch ?? {}) };
   for (const f of t.requiredFields) {

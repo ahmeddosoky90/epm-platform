@@ -9,7 +9,7 @@ import { badRequest } from "@/lib/errors";
 /** Set criterion scores and/or a manual ranking override (override requires justification). */
 export const PUT = api(async (req, ctx, p) => {
   requirePermission(ctx, "portfolio:manage");
-  const project = await loadProject(ctx, p.id);
+  const project = await loadProject(ctx, p.id, { active: true });
   const b = await body(req, z.object({ scores: z.record(z.string().uuid(), z.number().int().min(0).max(10)).optional(), override: z.number().int().min(1).nullable().optional(), reason: z.string().max(1000).optional() }));
   if (b.override != null && !b.reason?.trim()) throw badRequest("A justification is required to override the calculated ranking");
   const crit = new Set((await prisma.priorityCriterion.findMany({ where: { workspaceId: ctx.workspaceId } })).map((c) => c.id));

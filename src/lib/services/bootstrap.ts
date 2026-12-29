@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from "@prisma/client";
+import { placeStatus } from "../calc/board-columns";
 import { SYSTEM_ROLES } from "../rbac/permissions";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
@@ -106,9 +107,13 @@ export async function createDefaultBoards(tx: Tx, projectId: string, workflowId:
     { name: "Testing", statusIds: ids("Testing"), wipLimit: 4 },
     { name: "Done", statusIds: ids("Done", "Cancelled") },
   ];
+  // Statuses with other names join the column of their category; a workflow with quite different statuses gets one column per status
+  let cols = columns as { name: string; statusIds: string[]; wipLimit?: number }[];
+  for (const s of st) cols = placeStatus(cols, s, st);
+  if (columns.some((c) => !c.statusIds.length)) cols = st.map((s) => ({ name: s.name, statusIds: [s.id] }));
   const kinds = methodology === "WATERFALL" ? ["KANBAN"] : ["KANBAN", "SCRUM"];
   for (const kind of kinds) {
-    await tx.board.create({ data: { projectId, kind, name: kind === "KANBAN" ? "Kanban board" : "Scrum board", columns: { create: columns.map((c, i) => ({ ...c, sortOrder: i })) } } });
+    await tx.board.create({ data: { projectId, kind, name: kind === "KANBAN" ? "Kanban board" : "Scrum board", columns: { create: cols.map((c, i) => ({ ...c, sortOrder: i })) } } });
   }
 }
 

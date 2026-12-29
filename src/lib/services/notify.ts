@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
+import { wants } from "../notification-prefs";
 import { sendMail, mailConfigured } from "../integrations/mail";
 
 type Tx = Prisma.TransactionClient | typeof prisma;
@@ -16,13 +17,15 @@ export async function notify(n: NotifyInput, tx: Tx = prisma) {
     const seen = await tx.notification.findMany({ where: { userId: { in: ids }, dedupeKey: n.dedupeKey }, select: { userId: true } });
     ids = ids.filter((id) => !seen.some((s) => s.userId === id));
   }
-  if (!ids.length) return;
-  await tx.notification.createMany({
+  const prefs = new Map((await tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, notificationPrefs: true } })).map((u) => [u.id, u.notificationPrefs]));
+  const emailIds = ids.filter((id) => wants(prefs.get(id), n.kind, "email"));
+  ids = ids.filter((id) => wants(prefs.get(id), n.kind, "app"));
+  if (ids.length) await tx.notification.createMany({
     data: ids.map((userId) => ({ userId, kind: n.kind, title: n.title, body: n.body, link: n.link, dedupeKey: n.dedupeKey ? `${n.dedupeKey}` : null })),
     skipDuplicates: true,
   });
-  if (mailConfigured() && process.env.EMAIL_NOTIFICATIONS !== "off") {
-    const users = await prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { email: true } });
+  if (emailIds.length && mailConfigured() && process.env.EMAIL_NOTIFICATIONS !== "off") {
+    const users = await prisma.user.findMany({ where: { id: { in: emailIds }, isActive: true }, select: { email: true } });
     const url = n.link ? `${process.env.APP_URL ?? ""}${n.link}` : undefined;
     for (const u of users) {
       sendMail({ to: u.email, subject: n.title, text: `${n.body ?? ""}\n\n${url ?? ""}`.trim() })
