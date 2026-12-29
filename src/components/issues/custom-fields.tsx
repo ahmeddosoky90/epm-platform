@@ -1,14 +1,16 @@
 "use client";
+import { useT } from "@/components/i18n";
 export type FieldDef = { key: string; name: string; fieldType: string; options: string[]; issueTypeIds: string[]; required: boolean };
 /** Fields that apply to an issue type (all types when none are selected). */
 export const fieldsFor = (defs: FieldDef[], typeId: string | undefined) => defs.filter((f) => !f.issueTypeIds.length || (!!typeId && f.issueTypeIds.includes(typeId)));
 
 /** One input for any custom field. Text and numbers are reported on blur, choices at once. */
 export function CustomFieldInput({ id, f, value, onChange, members, disabled, required, live }: { id: string; f: FieldDef; value: unknown; onChange: (v: unknown) => void; members: { id: string; name: string }[]; disabled?: boolean; required?: boolean; live?: boolean }) {
+  const tr = useT();
   const base = { id, className: "input !h-8", disabled, required: required && f.required };
   switch (f.fieldType) {
     case "CHECKBOX": return <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={(e) => onChange(e.target.checked)} />;
-    case "SELECT": return <select {...base} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || null)}><option value="">—</option>{f.options.map((o) => <option key={o}>{o}</option>)}</select>;
+    case "SELECT": return <select {...base} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || null)}><option value="">—</option>{f.options.map((o) => <option value={o} key={o}>{tr(o)}</option>)}</select>;
     case "USER": return <select {...base} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || null)}><option value="">—</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>;
     case "MULTISELECT": { const arr = Array.isArray(value) ? (value as string[]) : []; return <div id={id} role="group" aria-label={f.name} className="flex flex-wrap gap-1.5">{f.options.map((o) => <label key={o} className="chip bg-black/5 dark:bg-white/10 cursor-pointer"><input type="checkbox" className="me-1" disabled={disabled} checked={arr.includes(o)} onChange={(e) => onChange(e.target.checked ? [...arr, o] : arr.filter((x) => x !== o))} />{o}</label>)}</div>; }
     default: {

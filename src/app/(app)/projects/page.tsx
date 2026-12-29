@@ -4,12 +4,13 @@ import { prisma } from "@/lib/db";
 import { projectScope } from "@/lib/services/access";
 import { PageHeader, Health, Chip, Progress, Avatar, STATUS_LABEL, Empty } from "@/components/ui/bits";
 import { NewProjectButton } from "@/components/projects/new-project";
-import { money, date } from "@/lib/format";
 import type { Prisma } from "@prisma/client";
+import { getT, pageTitle } from "@/lib/i18n-server";
 
-export const metadata = { title: "Projects" };
+export const generateMetadata = pageTitle("Projects");
 
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const tr = await getT();
   const ctx = await requireCtx(); const sp = await searchParams;
   const where: Prisma.ProjectWhereInput = { AND: [projectScope(ctx), sp.archived ? { archivedAt: { not: null } } : { archivedAt: null },
     sp.status ? { status: sp.status } : {}, sp.portfolio ? { portfolioId: sp.portfolio } : {}, sp.pm ? { managerId: sp.pm } : {}, sp.bu ? { businessUnit: sp.bu } : {},
@@ -26,35 +27,35 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
   const qs = (o: Record<string, string | undefined>) => "?" + new URLSearchParams(Object.entries({ ...sp, ...o }).filter(([, v]) => v) as [string, string][]).toString();
   return (
     <>
-      <PageHeader title="Projects" subtitle={`${total} ${sp.archived ? "archived" : "active and proposed"} projects you can access`} actions={can(ctx, "project:create") && <NewProjectButton />} />
+      <PageHeader title={tr("Projects")} subtitle={tr("{0} {1} projects you can access", total, sp.archived ? tr("archived") : tr("active and proposed"))} actions={can(ctx, "project:create") && <NewProjectButton />} />
       <form className="flex flex-wrap gap-2 mb-4" action="/projects">
-        <input name="q" defaultValue={sp.q} placeholder="Filter by name or key" className="input !w-60" />
-        <select name="status" defaultValue={sp.status ?? ""} className="input !w-40"><option value="">All statuses</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select name="portfolio" defaultValue={sp.portfolio ?? ""} className="input !w-60"><option value="">All portfolios</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <select name="pm" defaultValue={sp.pm ?? ""} className="input !w-48"><option value="">All managers</option>{pms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <button className="btn-secondary">Apply</button>
-        <Link href={sp.archived ? "/projects" : "/projects?archived=1"} className="btn-ghost">{sp.archived ? "Show active" : "Show archived"}</Link>
+        <input name="q" defaultValue={sp.q} placeholder={tr("Filter by name or key")} className="input !w-60" />
+        <select name="status" defaultValue={sp.status ?? ""} className="input !w-40"><option value="">{tr("All statuses")}</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select name="portfolio" defaultValue={sp.portfolio ?? ""} className="input !w-60"><option value="">{tr("All portfolios")}</option>{portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <select name="pm" defaultValue={sp.pm ?? ""} className="input !w-48"><option value="">{tr("All managers")}</option>{pms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <button className="btn-secondary">{tr("Apply")}</button>
+        <Link href={sp.archived ? "/projects" : "/projects?archived=1"} className="btn-ghost">{sp.archived ? tr("Show active") : tr("Show archived")}</Link>
       </form>
       <div className="card overflow-x-auto">
-        {projects.length === 0 ? <Empty title="No projects match">Try clearing filters{can(ctx, "project:create") ? " or create a new project" : ""}.</Empty> :
+        {projects.length === 0 ? <Empty title={tr("No projects match")}>{tr("Try clearing filters{0}.", can(ctx, "project:create") ? tr(" or create a new project") : "")}</Empty> :
         <table className="table">
-          <thead><tr><th>Project</th><th>Key</th><th>Status</th><th>Health</th><th>Stage</th><th>Manager</th><th>Portfolio / Program</th><th className="w-36">Progress</th><th>Budget</th><th>End</th></tr></thead>
+          <thead><tr><th>{tr("Project")}</th><th>{tr("Key")}</th><th>{tr("Status")}</th><th>{tr("Health")}</th><th>{tr("Stage")}</th><th>{tr("Manager")}</th><th>{tr("Portfolio / Program")}</th><th className="w-36">{tr("Progress")}</th><th>{tr("Budget")}</th><th>{tr("End")}</th></tr></thead>
           <tbody>{projects.map((p) => (
             <tr key={p.id}>
               <td><Link href={`/projects/${p.key}`} className="font-medium hover:text-accent">{p.name}</Link></td>
               <td className="muted">{p.key}</td>
-              <td><Chip color="#8e8e93">{STATUS_LABEL[p.status] ?? p.status}</Chip></td>
+              <td><Chip color="#8e8e93">{tr(STATUS_LABEL[p.status]) ?? tr(p.status)}</Chip></td>
               <td><Health h={p.health} /></td>
-              <td className="text-xs">{p.lifecycleStage?.name ?? "—"}</td>
+              <td className="text-xs">{tr(p.lifecycleStage?.name) ?? "—"}</td>
               <td><span className="flex items-center gap-2"><Avatar name={managers[p.managerId ?? ""]} size={20} /><span className="text-xs">{managers[p.managerId ?? ""] ?? "—"}</span></span></td>
               <td className="text-xs"><div>{p.portfolio?.name ?? "—"}</div><div className="muted">{p.program?.name}</div></td>
               <td><div className="flex items-center gap-2"><Progress value={p.progress} /><span className="text-xs muted w-8">{p.progress}%</span></div></td>
-              <td className="text-xs whitespace-nowrap">{money(p.approvedBudget, p.currency, ctx.user.locale, true)}</td>
-              <td className="text-xs whitespace-nowrap">{date(p.plannedEndDate, ctx.workspace.timezone)}</td>
+              <td className="text-xs whitespace-nowrap">{tr.money(p.approvedBudget, p.currency, ctx.user.locale, true)}</td>
+              <td className="text-xs whitespace-nowrap">{tr.date(p.plannedEndDate, ctx.workspace.timezone)}</td>
             </tr>))}</tbody>
         </table>}
       </div>
-      {total > size && <div className="flex justify-end gap-2 mt-3">{page > 1 && <Link className="btn-secondary btn-sm" href={qs({ page: String(page - 1) })}>Previous</Link>}<span className="text-xs muted self-center">Page {page} of {Math.ceil(total / size)}</span>{page * size < total && <Link className="btn-secondary btn-sm" href={qs({ page: String(page + 1) })}>Next</Link>}</div>}
+      {total > size && <div className="flex justify-end gap-2 mt-3">{page > 1 && <Link className="btn-secondary btn-sm" href={qs({ page: String(page - 1) })}>{tr("Previous")}</Link>}<span className="text-xs muted self-center">{tr("Page {0} of {1}", page, Math.ceil(total / size))}</span>{page * size < total && <Link className="btn-secondary btn-sm" href={qs({ page: String(page + 1) })}>{tr("Next")}</Link>}</div>}
     </>
   );
 }

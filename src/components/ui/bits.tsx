@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
+import { T } from "./translated";
 
 export const HEALTH: Record<string, { label: string; color: string }> = {
   GREEN: { label: "On track", color: "#34c759" }, AMBER: { label: "At risk", color: "#ff9f0a" }, RED: { label: "Off track", color: "#ff3b30" },
@@ -12,9 +13,9 @@ export function Dot({ color }: { color: string }) { return <span className="inli
 export function Chip({ color, children, solid }: { color: string; children: ReactNode; solid?: boolean }) {
   return <span className="chip whitespace-nowrap" style={solid ? { background: color, color: "#fff" } : { background: `${color}1f`, color }}>{children}</span>;
 }
-export function Health({ h }: { h: string }) { const x = HEALTH[h] ?? HEALTH.GREEN; return <Chip color={x.color}>{x.label}</Chip>; }
-export function Priority({ p }: { p: string }) { return <span className="inline-flex items-center gap-1.5 text-xs"><Dot color={PRIORITY_COLOR[p] ?? "#8e8e93"} />{p}</span>; }
-export function StatusPill({ name, color }: { name: string; color: string }) { return <Chip color={color}>{name}</Chip>; }
+export function Health({ h }: { h: string }) { const x = HEALTH[h] ?? HEALTH.GREEN; return <Chip color={x.color}><T>{x.label}</T></Chip>; }
+export function Priority({ p }: { p: string }) { return <span className="inline-flex items-center gap-1.5 text-xs"><Dot color={PRIORITY_COLOR[p] ?? "#8e8e93"} /><T>{p}</T></span>; }
+export function StatusPill({ name, color }: { name: string; color: string }) { return <Chip color={color}><T>{name}</T></Chip>; }
 
 export function Avatar({ name, size = 24, src }: { name?: string | null; size?: number; src?: string | null }) {
   if (!name) return <span className="inline-flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 text-ink-3 text-[10px]" style={{ width: size, height: size }}>—</span>;

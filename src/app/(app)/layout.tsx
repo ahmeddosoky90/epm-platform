@@ -1,6 +1,5 @@
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
-import { t, langFrom } from "@/lib/i18n";
+import { getT } from "@/lib/i18n-server";
 import { getCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { Shell, type NavItem } from "@/components/shell/shell";
@@ -34,11 +33,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(P("tech:access") ? [{ href: "/tech", label: "Technical portal", icon: "terminal" } as NavItem] : []),
     ...(P("admin:users") || P("admin:workflows") || P("admin:workspace") || P("audit:view") ? [{ href: "/admin", label: "Administration", icon: "settings" } as NavItem] : []),
   ];
-  const lang = langFrom((await cookies()).get("epm_lang")?.value);
-  const localNav = nav.map((n) => ({ ...n, label: t(lang, n.label), section: n.section && t(lang, n.section) }));
+  const tr = await getT();
+  const localNav = nav.map((n) => ({ ...n, label: tr(n.label), section: n.section && tr(n.section) }));
   return (
     <ToastProvider>
-      <Shell lang={lang} nav={localNav} user={{ name: ctx.user.name, email: ctx.user.email, role: ctx.roleName, avatarUrl: self?.avatarUrl ?? null }} workspace={ctx.workspace} workspaces={workspaces.map((w) => w.workspace)} unread={unread} canCreate={P("issue:create")} canAddWorkspace={ctx.permissions.includes("*")}>
+      <Shell lang={tr.lang} nav={localNav} user={{ name: ctx.user.name, email: ctx.user.email, role: ctx.roleName, avatarUrl: self?.avatarUrl ?? null }} workspace={ctx.workspace} workspaces={workspaces.map((w) => w.workspace)} unread={unread} canCreate={P("issue:create")} canAddWorkspace={ctx.permissions.includes("*")}>
         {children}
       </Shell>
     </ToastProvider>

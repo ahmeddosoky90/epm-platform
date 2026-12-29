@@ -11,19 +11,24 @@ import * as fmt from "./format";
  *   Arabic "{0:issue}"               the number with the right plural form of a word from AR_PLURALS
  */
 export type Lang = "en" | "ar";
-type Arg = string | number | boolean | null | undefined;
+type Arg = string | number | boolean | null | undefined | { toFixed(n?: number): string };
 const show = (a: Arg) => (a == null || typeof a === "boolean" ? "" : String(a));
 const SINGULAR: Record<string, string> = { issues: "issue", bugs: "bug", days: "day", projects: "project", programs: "program", sprints: "sprint", items: "item", points: "point", tasks: "task", dependencies: "dependency", users: "user", versions: "version", rows: "row", transitions: "transition", warnings: "warning", sessions: "session", hours: "hour", "closed sprints": "closed sprint", "checklist items": "checklist item", exceptions: "exception", people: "person" };
 const ONE = new RegExp(`(?<![\\d.,/-])1 (${Object.keys(SINGULAR).sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
 
 export function arCount(n: number, word: string): string {
   const [one, two, few, many] = AR_PLURALS[word]; const r = Math.abs(n) % 100;
-  if (n === 1) return `${one}`; if (n === 2) return two;
+  if (n === 1) return `${one} واحد${/ة$/.test(one) ? "ة" : ""}`; if (n === 2) return two;
   return `${n} ${r >= 3 && r <= 10 ? few : r >= 11 ? many : one}`;
 }
+// Codes such as IN_REVIEW or "in review" use the text of "In Review"
+const fold = (s: string) => s.toLowerCase().replace(/_/g, " ");
+let folded: Map<string, string> | undefined;
+const loose = () => (folded ??= new Map(Object.entries(AR).reverse().map(([k, v]) => [fold(k), v])));
+const missing = (k: string) => { const m = /^(.+) not found$/.exec(k); return m ? `${translate("ar", m[1])}: غير موجود` : undefined; };
 export function translate(lang: Lang, s: string, args: Arg[] = []): string {
   if (lang === "ar") {
-    const k = s.trim(); const a = AR[k];
+    const k = s.trim(); const a = AR[k] ?? loose().get(fold(k)) ?? missing(k);
     if (a !== undefined) s = s.replace(k, () => a);
     return args.length ? s.replace(/\{(\d)(?::([a-z]+))?\}/g, (_, i, w) => { const v = args[+i]; return w && AR_PLURALS[w] && v != null && v !== "" && !isNaN(Number(v)) ? arCount(Number(v), w) : show(v); }) : s;
   }
