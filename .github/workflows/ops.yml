@@ -6,7 +6,7 @@ on:
       action:
         description: What to do
         type: choice
-        options: [status, logs, restart, rollback, migrate, sync-settings, send-admin-link]
+        options: [status, logs, restart, rollback, migrate, sync-settings, admin-access]
         default: status
       lines:
         description: Log lines (for logs)
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - name: Install (database actions only)
-        if: contains(fromJSON('["migrate","send-admin-link"]'), inputs.action)
+        if: contains(fromJSON('["migrate","admin-access"]'), inputs.action)
         run: npm ci --no-audit --no-fund && npx prisma generate
       - name: status
         if: inputs.action == 'status'
@@ -49,10 +49,11 @@ jobs:
       - name: sync-settings
         if: inputs.action == 'sync-settings'
         run: node scripts/render.mjs sync && node scripts/render.mjs restart
-      - name: send-admin-link
-        if: inputs.action == 'send-admin-link'
+      - name: admin-access
+        if: inputs.action == 'admin-access'
         env:
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
         run: |
           node scripts/render.mjs export-env APP_URL
           DATABASE_URL="$SUPABASE_DB_URL" npx tsx prisma/create-admin.ts

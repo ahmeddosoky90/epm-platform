@@ -10,7 +10,7 @@
  *                                        --optional sets RENDER_NOT_READY=true instead of failing before the first deploy
  *
  * Inputs (env): RENDER_API_KEY, and for `sync`: SUPABASE_DB_URL, STORAGE_S3_ACCESS_KEY, STORAGE_S3_SECRET_KEY,
- * BREVO_API_KEY, MAIL_FROM. Secrets the app needs but nobody has to type (APP_ENCRYPTION_KEY, CRON_SECRET,
+ * and optionally BREVO_API_KEY + MAIL_FROM (email). Secrets the app needs but nobody has to type (APP_ENCRYPTION_KEY, CRON_SECRET,
  * BACKUP_PASSPHRASE) are generated once and kept on the Render service; later syncs never change them.
  * Nothing secret is printed: every value is masked in the Actions log before use.
  */
@@ -97,10 +97,13 @@ function desiredEnv(existing, appUrl) {
     STORAGE_S3_FORCE_PATH_STYLE: "true",
     STORAGE_S3_ACCESS_KEY: need("STORAGE_S3_ACCESS_KEY"),
     STORAGE_S3_SECRET_KEY: need("STORAGE_S3_SECRET_KEY"),
-    BREVO_API_KEY: need("BREVO_API_KEY"),
-    MAIL_FROM: need("MAIL_FROM"),
     EMAIL_NOTIFICATIONS: "on",
   };
+  // Email is optional: without BREVO_API_KEY the app shows notifications in-app only.
+  if (process.env.BREVO_API_KEY) {
+    env.BREVO_API_KEY = process.env.BREVO_API_KEY;
+    env.MAIL_FROM = need("MAIL_FROM");
+  }
   for (const k of GENERATED) env[k] = existing[k] || randomBytes(36).toString("base64url");
   // Keep anything set by hand in the Render dashboard that this script does not own.
   return { ...existing, ...env };

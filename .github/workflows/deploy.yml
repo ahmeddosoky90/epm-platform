@@ -36,6 +36,7 @@ jobs:
       - name: First administrator (only when the database has no users)
         env:
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           APP_URL: ${{ steps.sync.outputs.app_url }}
         run: |
           if [ -z "$ADMIN_EMAIL" ]; then echo "ADMIN_EMAIL secret not set; skipping."; exit 0; fi
