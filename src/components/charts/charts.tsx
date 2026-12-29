@@ -16,15 +16,22 @@ function NameTick({ x, y, payload }: { x?: number; y?: number; payload?: { value
   return <text x={x} y={y} textAnchor="end" fontSize={11} fill="var(--ink-3)" direction="ltr">{lines.map((l, i) => <tspan key={i} x={x} dy={i ? 12 : lines.length > 1 ? -2 : 4}>{l.length > 24 ? `${l.slice(0, 23)}…` : l}</tspan>)}</text>;
 }
 
+/** Slanted names for charts with several long names, which would overlap side by side. */
+function SlantTick({ x, y, payload }: { x?: number; y?: number; payload?: { value: string } }) {
+  const v = String(payload?.value ?? "");
+  return <g transform={`translate(${x},${y})`}><title>{v}</title><text transform="rotate(-32)" textAnchor="end" dy={8} fontSize={11} fill="var(--ink-3)" direction="ltr">{v.length > 18 ? `${v.slice(0, 17)}…` : v}</text></g>;
+}
+
 export function Bars({ data, x = "name", bars, height = 220, stacked, horizontal, colors }: { data: Row[]; x?: string; bars: { key: string; label?: string; color?: string }[]; height?: number; stacked?: boolean; horizontal?: boolean; colors?: string[] }) {
   const tr = useT();
   if (!data.length) return <NoData />;
+  const slant = !horizontal && data.length > 3 && data.some((r) => String(r[x] ?? "").length > 11);
   return (
-    <div dir="ltr"><ResponsiveContainer width="100%" height={height}>
+    <div dir="ltr"><ResponsiveContainer width="100%" height={height + (slant ? 40 : 0)}>
       <BarChart data={data.map((r) => (typeof r[x] === "string" ? { ...r, [x]: tr(r[x] as string) } : r))} layout={horizontal ? "vertical" : "horizontal"} margin={{ left: horizontal ? 0 : -10, right: 10, top: 5 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={!horizontal} horizontal={!!horizontal || true} />
-        {horizontal ? <><XAxis type="number" tick={axis} axisLine={false} tickLine={false} tickFormatter={compact} /><YAxis type="category" dataKey={x} tick={<NameTick />} width={135}  axisLine={false} tickLine={false} /></>
-          : <><XAxis dataKey={x} tick={axis} axisLine={false} tickLine={false} interval={0} /><YAxis tick={axis} axisLine={false} tickLine={false} allowDecimals={false} tickFormatter={compact} width={48} /></>}
+        {horizontal ? <><XAxis type="number" tick={axis} axisLine={false} tickLine={false} tickFormatter={compact} /><YAxis type="category" dataKey={x} tick={<NameTick />} width={135} interval={0} axisLine={false} tickLine={false} /></>
+          : <><XAxis dataKey={x} tick={slant ? <SlantTick /> : axis} height={slant ? 70 : 30} axisLine={false} tickLine={false} interval={0} /><YAxis tick={axis} axisLine={false} tickLine={false} allowDecimals={false} tickFormatter={compact} width={48} /></>}
         <Tooltip {...tip} cursor={{ fill: "rgba(127,127,127,.08)" }} />
         {bars.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
         {bars.map((b, i) => (
@@ -44,7 +51,7 @@ export function Donut({ data, height = 200, colors }: { data: { name: string; va
   return (
     <div className="flex items-center gap-4 max-sm:flex-col">
       <div style={{ width: height, height }} className="relative shrink-0">
-        <ResponsiveContainer><PieChart><Pie data={data.map((d) => ({ ...d, name: tr(d.name) }))} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="100%" paddingAngle={2} stroke="none">
+        <ResponsiveContainer><PieChart><Pie data={data.map((d) => ({ ...d, name: tr(d.name) }))} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="100%" paddingAngle={2} stroke="none" isAnimationActive={false}>
           {data.map((d, i) => <Cell key={i} fill={d.color ?? colors?.[i] ?? PALETTE[i % PALETTE.length]} />)}
         </Pie><Tooltip {...tip} /></PieChart></ResponsiveContainer>
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none"><span className="text-2xl font-semibold">{compact(total)}</span><span className="text-[11px] muted">{tr("total")}</span></div>

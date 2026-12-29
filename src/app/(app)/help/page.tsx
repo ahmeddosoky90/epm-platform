@@ -23,7 +23,7 @@ export default async function Help() {
         <tr><td><kbd className="chip">/</kbd></td><td>{tr("Focus search")}</td></tr><tr><td><kbd className="chip">c</kbd></td><td>{tr("Create an issue")}</td></tr><tr><td><kbd className="chip">{tr("Esc")}</kbd></td><td>{tr("Close a dialog")}</td></tr>
       </tbody></table></Card>
       <Card title={tr("Search language (EQL)")}><p className="text-sm muted mb-2">{tr("Use it in ")}<Link className="text-accent" href="/search">{tr("Issues & filters")}</Link>{tr(". Fields: project, status, statusCategory, assignee, reporter, priority, type, labels, sprint, dueDate, created, updated, resolved, summary, text, storyPoints, showStopper, severity, parent, component, resolution.")}</p>
-        <table className="table"><tbody>{EQL.map(([q, d]) => <tr key={q}><td><code className="text-xs"><Link href={`/search?jql=${encodeURIComponent(q)}`} className="text-accent">{q}</Link></code></td><td className="text-xs">{d}</td></tr>)}</tbody></table></Card>
+        <table className="table"><tbody>{EQL.map(([q, d]) => <tr key={q}><td><code className="text-xs"><Link href={`/search?jql=${encodeURIComponent(q)}`} className="text-accent">{q}</Link></code></td><td className="text-xs">{tr(d)}</td></tr>)}</tbody></table></Card>
       <Card title={tr("Workflow and boards")}><ul className="list-disc ps-5 text-sm space-y-1">
         <li>{tr("Moving a card on a board performs a workflow transition. If the transition needs fields (for example an assignee) or has conditions (no open blockers), the move is refused with the reason.")}</li>
         <li>{tr("Done requires no open “blocked by” links and sets a resolution.")}</li>

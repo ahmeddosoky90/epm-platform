@@ -30,7 +30,7 @@ export default async function IntegrationsPage() {
         {admin && mailConfigured() && <SmtpTest email={ctx.user.email} />}
       </Card>
       <Card title={tr("Document storage")}>
-        <div className="text-sm">{driver}</div>
+        <div className="text-sm">{tr(driver)}</div>
         <p className="text-xs muted mt-2">{tr("Attachments and project documents are stored here with versioning. Executables and active content are rejected on upload.")}</p>
       </Card>
       <Card title={tr("Remote files")}>

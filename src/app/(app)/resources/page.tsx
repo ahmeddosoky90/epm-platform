@@ -46,7 +46,7 @@ export default async function ResourcesPage({ searchParams }: { searchParams: Pr
       <button className="btn-primary">{tr("Apply")}</button>
     </form>
     {!grid.rows.length ? <Empty title={tr("No resources match")}>{tr("Add people with “New resource”, or clear the filters.")}</Empty> : (
-      <Card title={tr("Capacity heatmap")} action={<span className="text-xs muted">{tr("Cell = % of available hours allocated · red &gt; 100%")}</span>} pad={false} className="mb-4 overflow-x-auto">
+      <Card title={tr("Capacity heatmap")} action={<span className="text-xs muted">{tr("Cell = % of available hours allocated · red > 100%")}</span>} pad={false} className="mb-4 overflow-x-auto">
         <table className="table min-w-[900px]">
           <thead><tr><th>{tr("Person")}</th><th>{tr("Department")}</th><th>{tr("Skills")}</th>{fin && <th className="text-end">{tr("Rate / h")}</th>}{grid.buckets.map((b) => <th key={b} className="text-center">{tr.month(b)}</th>)}<th /></tr></thead>
           <tbody>{grid.rows.map((r) => (

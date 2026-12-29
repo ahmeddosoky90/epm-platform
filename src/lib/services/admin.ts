@@ -270,7 +270,11 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
       else { await mine(prisma.issueType); const t = await prisma.issueType.findUniqueOrThrow({ where: { id: c.id } }); if (t.isSystem) throw badRequest("Built-in issue types cannot be deleted"); const n = await prisma.issue.count({ where: { typeId: c.id } }); if (n) throw badRequest(`Issues of this type: ${n}`); await prisma.issueType.delete({ where: { id: c.id } }); }
       break;
     case "customField":
-      if (c.action === "create") { need("name", "fieldType"); const key = "cf_" + c.name!.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30); result = await prisma.customField.create({ data: { workspaceId: ws, key, name: c.name!, fieldType: c.fieldType!, required: !!c.required, issueTypeIds: c.issueTypeIds ?? [], options: c.options ?? [] } }); }
+      if (c.action === "create") { need("name", "fieldType"); const base = "cf_" + (c.name!.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "field");
+        // Arabic names have no Latin letters, so they share the base key and need a number
+        let key = base; for (let n = 2; await prisma.customField.findFirst({ where: { workspaceId: ws, key } }); n++) key = `${base}_${n}`;
+        if (await prisma.customField.findFirst({ where: { workspaceId: ws, name: { equals: c.name!, mode: "insensitive" } } })) throw conflict("A custom field with that name already exists");
+        result = await prisma.customField.create({ data: { workspaceId: ws, key, name: c.name!, fieldType: c.fieldType!, required: !!c.required, issueTypeIds: c.issueTypeIds ?? [], options: c.options ?? [] } }); }
       else if (c.action === "update") { await mine(prisma.customField); result = await prisma.customField.update({ where: { id: c.id }, data: { name: c.name, required: c.required, issueTypeIds: c.issueTypeIds, options: c.options } }); }
       else { await mine(prisma.customField); await prisma.customField.delete({ where: { id: c.id } }); }
       break;

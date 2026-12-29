@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Download, Save, Search } from "lucide-react";
-import { apiFetch } from "@/lib/client";
+import { apiFetch, onIssuesChanged } from "@/lib/client";
 import { useToast } from "@/components/ui/toast";
 import { Chip, Priority, Avatar, Empty } from "@/components/ui/bits";
 import { useT } from "@/components/i18n";
@@ -26,6 +26,7 @@ export function IssueSearch({ initialJql, lockedPrefix, showFilters = true, canE
     catch (e) { setErr((e as Error).message); setRows([]); }
   }, []);
   useEffect(() => { load(full); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  useEffect(() => onIssuesChanged(() => load(full, page)), [load, full, page]);
   useEffect(() => { if (showFilters) apiFetch<typeof filters>("/api/filters").then(setFilters).catch(() => {}); apiFetch<Meta>("/api/meta").then(setMeta).catch(() => {}); }, [showFilters]);
   const run = (e?: React.FormEvent) => { e?.preventDefault(); load(full); if (!lockedPrefix) router.replace(`?jql=${encodeURIComponent(jql)}`); };
   const bulk = async (json: Record<string, unknown>) => {
@@ -46,7 +47,7 @@ export function IssueSearch({ initialJql, lockedPrefix, showFilters = true, canE
       </form>
       {showFilters && <div className="flex gap-2 items-center mb-4 flex-wrap text-xs">
         <input id="save-name" className="input !h-7 !w-44 text-xs" placeholder={tr("Filter name to save")} aria-label={tr("Filter name to save")} /><label className="flex items-center gap-1"><input id="save-shared" type="checkbox" />{tr("share")}</label>
-        <span className="muted ms-2">{tr("Saved:")}</span>{filters.map((f) => <button key={f.id} className="chip bg-accent-soft text-accent h-6 px-2.5" onClick={() => { setJql(f.jql); load(f.jql); }}>{f.name}{f.shared ? " ·" : ""}</button>)}
+        <span className="muted ms-2">{tr("Saved:")}</span>{filters.map((f) => <button key={f.id} className="chip bg-accent-soft text-accent h-6 px-2.5" onClick={() => { setJql(f.jql); load(f.jql); }}>{tr(f.name)}{f.shared ? " ·" : ""}</button>)}
         <span className="muted ms-2">{tr("Fields: project status statusCategory assignee reporter priority type labels sprint dueDate created updated resolved summary~ text~ storyPoints showStopper severity parent · functions: currentUser() today() now() openSprints() startOfWeek() -7d")}</span>
       </div>}
       {err && <div role="alert" className="card p-3 mb-3 text-sm text-[#ff3b30]">{err}</div>}

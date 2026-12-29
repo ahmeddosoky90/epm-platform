@@ -88,7 +88,7 @@ export function Gantt({ projectKey, tasks, deps, canEdit, baselines, now }: { no
     {!tasks.length ? (
       <div className="card p-10 text-center"><div className="font-medium">{tr("No schedule yet")}</div><div className="text-sm muted mt-1">{canEdit ? tr("Add tasks, or import a plan saved from Microsoft Project as XML.") : tr("The project manager has not published a schedule.")}</div></div>
     ) : (
-      <div className="card overflow-hidden flex text-sm">
+      <div className="card overflow-hidden max-lg:overflow-x-auto flex text-sm">
         <div className="shrink-0 w-[520px] border-e border-line">
           <div className="grid grid-cols-[52px_1fr_76px_76px_44px_44px] h-10 items-center px-2 text-[11px] muted border-b border-line"><span>{tr("WBS")}</span><span>{tr("Task")}</span><span>{tr("Start")}</span><span>{tr("Finish")}</span><span>%</span><span title={tr("Total float (days)")}>{tr("Float")}</span></div>
           {visible.map((t) => (
@@ -103,7 +103,7 @@ export function Gantt({ projectKey, tasks, deps, canEdit, baselines, now }: { no
               <span className="text-[11px]" style={{ color: t.critical && !t.isSummary ? "#ff3b30" : undefined }}>{t.isSummary || t.totalFloat == null ? "" : Math.round(t.totalFloat)}</span>
             </div>))}
         </div>
-        <div className="overflow-x-auto flex-1" ref={scroller}>
+        <div dir="ltr" className="overflow-x-auto flex-1 max-lg:overflow-visible max-lg:flex-none" ref={scroller}>
           <svg width={width} height={40 + visible.length * ROW} className="block" role="img" aria-label={tr("Gantt chart")}>
             <defs><marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--ink-3, #8e8e93)" /></marker></defs>
             {ticks.map((t, i) => <g key={i}><line x1={t.x} x2={t.x} y1={0} y2={40 + visible.length * ROW} stroke="currentColor" strokeOpacity={0.08} /><text x={t.x + 4} y={24} fontSize={10} fill="currentColor" opacity={0.55}>{tr(t.label)}</text></g>)}

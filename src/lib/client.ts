@@ -24,3 +24,8 @@ export async function apiFetch<T = unknown>(url: string, init: RequestInit & { j
 
 /** Checks the size in the browser, so nobody waits for a long upload that the server will refuse. */
 export function tooLarge(file: File, maxMb: number): Error | null { return file.size > maxMb * 1024 * 1024 ? new Error(`${file.name} is ${(file.size / 1048576).toFixed(1)} MB. The limit is ${maxMb} MB.`) : null; }
+
+/** Lists that load their own data listen for this, so issues created elsewhere on the page appear at once. */
+const ISSUES_CHANGED = "epm:issues-changed";
+export const issuesChanged = () => window.dispatchEvent(new Event(ISSUES_CHANGED));
+export const onIssuesChanged = (fn: () => void) => { window.addEventListener(ISSUES_CHANGED, fn); return () => window.removeEventListener(ISSUES_CHANGED, fn); };

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
-import { apiFetch } from "@/lib/client";
+import { apiFetch, issuesChanged } from "@/lib/client";
 import { CustomFieldInput, fieldsFor, type FieldDef } from "./custom-fields";
 import { useT } from "@/components/i18n";
 
@@ -43,7 +43,7 @@ export function CreateIssueModal({ open, onClose, projectId, defaults, onCreated
       };
       const issue = await apiFetch<{ key: string }>(`/api/projects/${pid}/issues`, { method: "POST", json: payload });
       toast.ok(tr("{0} created", issue.key)); setDirty(false); setF({ priority: "Medium", projectId: pid, typeId: f.typeId }); setCf({}); onClose();
-      onCreated?.(); router.refresh();
+      onCreated?.(); issuesChanged(); router.refresh();
     } catch (e) { toast.err(e); } finally { setBusy(false); }
   };
   return (

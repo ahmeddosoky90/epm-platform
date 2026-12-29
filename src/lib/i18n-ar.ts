@@ -1,5 +1,8 @@
 /** Arabic interface text. The key is the English text; keep the {0} places. "{0:issue}" uses the plural forms at the end. */
 export const AR: Record<string, string> = {
+  "Review": "مراجعة",
+  "S3-compatible object storage": "تخزين كائنات متوافق مع S3",
+  "Unrated": "غير مصنف",
   "New portfolio": "محفظة جديدة",
   "New program": "برنامج جديد",
   "Portfolio created": "أُنشئت المحفظة",
@@ -318,7 +321,7 @@ export const AR: Record<string, string> = {
   "Category *": "الفئة *",
   "Category for {0}": "فئة {0}",
   "Category updated": "حُدّثت الفئة",
-  "Cell = % of available hours allocated · red &gt; 100%": "الخلية = نسبة الساعات المتاحة المخصصة · الأحمر أكثر من 100%",
+  "Cell = % of available hours allocated · red > 100%": "الخلية = نسبة الساعات المتاحة المخصصة · الأحمر أكثر من 100%",
   "Change": "تغيير",
   "change": "تغيير",
   "Change implemented — baseline, end date and budget updated": "نُفّذ التغيير وحُدّث الخط الأساسي وتاريخ النهاية والميزانية",

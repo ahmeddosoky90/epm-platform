@@ -36,7 +36,7 @@ export default async function GovernancePage() {
         <Card title={tr("Exceptions by type")}><Bars data={kinds} bars={[{ key: "value", label: tr("Exceptions"), color: "#ff9f0a" }]} horizontal height={260} /></Card>
       </div>
       <Card title={tr("Governance exceptions")} pad={false}>
-        {g.exceptions.length === 0 ? <Empty title={tr("No exceptions — all projects are compliant")} /> : <table className="table"><thead><tr><th>{tr("Project")}</th><th>{tr("Exception")}</th><th>{tr("Detail")}</th><th>{tr("Severity")}</th></tr></thead><tbody>{g.exceptions.map((e, i) => <tr key={i}><td><Link className="text-accent" href={`/projects/${e.projectKey}/governance`}>{e.projectKey}</Link> <span className="muted text-xs">{e.projectName}</span></td><td>{tr(e.kind)}</td><td className="text-xs">{e.detail}</td><td><Chip color={e.severity === "high" ? "#ff3b30" : "#ff9f0a"}>{tr(e.severity)}</Chip></td></tr>)}</tbody></table>}
+        {g.exceptions.length === 0 ? <Empty title={tr("No exceptions — all projects are compliant")} /> : <table className="table"><thead><tr><th>{tr("Project")}</th><th>{tr("Exception")}</th><th>{tr("Detail")}</th><th>{tr("Severity")}</th></tr></thead><tbody>{g.exceptions.map((e, i) => <tr key={i}><td><Link className="text-accent" href={`/projects/${e.projectKey}/governance`}>{e.projectKey}</Link> <span className="muted text-xs">{e.projectName}</span></td><td>{tr(e.kind)}</td><td className="text-xs">{tr.msg(e.detail)}</td><td><Chip color={e.severity === "high" ? "#ff3b30" : "#ff9f0a"}>{tr(e.severity)}</Chip></td></tr>)}</tbody></table>}
       </Card>
     </>
   );

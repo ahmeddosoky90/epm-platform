@@ -4,7 +4,7 @@ import Link from "next/link";
 import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useSensor, useSensors, useDroppable, useDraggable, closestCorners, type DragEndEvent } from "@dnd-kit/core";
 import { Settings2, AlertOctagon, Clock } from "lucide-react";
 import clsx from "clsx";
-import { apiFetch } from "@/lib/client";
+import { apiFetch, onIssuesChanged } from "@/lib/client";
 import { useToast } from "@/components/ui/toast";
 import { Avatar, Chip, PRIORITY_COLOR } from "@/components/ui/bits";
 import { Modal } from "@/components/ui/modal";
@@ -22,7 +22,7 @@ export function BoardView({ boardId, meId, canManage, canCreate, statuses }: { b
   const [layout, setLayout] = useState({ points: true, due: true, epic: true });
   const [dragging, setDragging] = useState<Card | null>(null); const [config, setConfig] = useState(false);
   const load = useCallback(() => apiFetch<Data>(`/api/boards/${boardId}`).then(setD).catch(toast.err), [boardId, toast]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return onIssuesChanged(load); }, [load]);
   useEffect(() => { try { const s = localStorage.getItem("epm_cardlayout"); if (s) setLayout(JSON.parse(s)); } catch {} }, []);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
   const filtered = useMemo(() => (d?.issues ?? []).filter((i) => (!qf.has("mine") || i.assigneeId === meId) && (!qf.has("blocked") || i.blocked) && (!qf.has("stoppers") || i.isShowStopper) && (!qf.has("bugs") || i.type.name === "Bug") && (!qf.has("overdue") || (i.dueDate && new Date(i.dueDate) < new Date() && i.status.category !== "DONE")) && (!text || `${i.key} ${i.summary}`.toLowerCase().includes(text.toLowerCase()))), [d, qf, meId, text]);
@@ -96,7 +96,7 @@ function CardBox({ i, layout, overlay }: { i: Card; layout: Record<string, boole
       {layout.epic && i.parent && <div className="mt-2"><Chip color="#af52de">{i.parent.summary.slice(0, 28)}</Chip></div>}
       <div className="flex items-center gap-2 mt-2.5 text-xs">
         <span className="h-3 w-3 rounded-sm" style={{ background: i.type.color }} title={i.type.name} />
-        <Link href={`/issues/${i.key}`} className="muted hover:text-accent font-medium" onPointerDown={(e) => e.stopPropagation()}>{i.key}</Link>
+        <Link href={`/issues/${i.key}`} className="muted hover:text-accent font-medium whitespace-nowrap" onPointerDown={(e) => e.stopPropagation()}>{i.key}</Link>
         {i.blocked && <span title={tr("Blocked")} className="text-[#ff3b30] flex items-center gap-0.5"><AlertOctagon className="h-3.5 w-3.5" />{tr("Blocked")}</span>}
         {layout.due && overdue && <span className="text-[#ff3b30] flex items-center gap-0.5" title={tr("Overdue")}><Clock className="h-3.5 w-3.5" />{i.dueDate.slice(5, 10)}</span>}
         <span className="flex-1" />

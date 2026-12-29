@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Download, FileUp } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
-import { apiFetch } from "@/lib/client";
+import { apiFetch, issuesChanged } from "@/lib/client";
 import { useT } from "@/components/i18n";
 
 type Result = { total: number; valid: number; errors: { line: number; summary: string; errors: string[] }[]; warnings: string[]; created: string[] };
@@ -16,7 +16,7 @@ export function ImportIssues({ projectId }: { projectId: string }) {
   const toast = useToast(); const router = useRouter();
   const send = async (f: File, commit: boolean) => {
     setBusy(true); const fd = new FormData(); fd.set("file", f); if (commit) fd.set("commit", "1");
-    try { const x = await apiFetch<Result>(`/api/projects/${projectId}/issues/import`, { method: "POST", body: fd }); setR(x); if (commit && x.created.length) { toast.ok(tr("{0} issues imported", x.created.length)); router.refresh(); if (!x.errors.length) close(); } }
+    try { const x = await apiFetch<Result>(`/api/projects/${projectId}/issues/import`, { method: "POST", body: fd }); setR(x); if (commit && x.created.length) { toast.ok(tr("{0} issues imported", x.created.length)); issuesChanged(); router.refresh(); if (!x.errors.length) close(); } }
     catch (e) { toast.err(e); setR(null); } finally { setBusy(false); }
   };
   const close = () => { setOpen(false); setFile(null); setR(null); };
@@ -30,9 +30,9 @@ export function ImportIssues({ projectId }: { projectId: string }) {
         {busy && <p className="text-sm muted">{tr("Checking the file…")}</p>}
         {r && <div className="space-y-2" role="status">
           <p className="text-sm font-medium">{tr("{0} of {1} rows are ready to import.", r.valid, r.total)}</p>
-          {r.warnings.map((w) => <p key={w} className="text-xs text-[#ff9f0a]">{w}</p>)}
+          {r.warnings.map((w) => <p key={w} className="text-xs text-[#ff9f0a]">{tr.msg(w)}</p>)}
           {r.errors.length > 0 && <><p className="text-sm text-[#ff3b30]">{tr("Correct these rows in the file and choose it again. Nothing has been imported.")}</p>
-            <div className="max-h-60 overflow-auto card"><table className="table"><thead><tr><th>{tr("Row")}</th><th>{tr("Summary")}</th><th>{tr("Problem")}</th></tr></thead><tbody>{r.errors.map((e) => <tr key={e.line}><td>{e.line}</td><td className="text-xs">{e.summary}</td><td className="text-xs">{e.errors.join("; ")}</td></tr>)}</tbody></table></div></>}
+            <div className="max-h-60 overflow-auto card"><table className="table"><thead><tr><th>{tr("Row")}</th><th>{tr("Summary")}</th><th>{tr("Problem")}</th></tr></thead><tbody>{r.errors.map((e) => <tr key={e.line}><td>{e.line}</td><td className="text-xs">{e.summary}</td><td className="text-xs">{e.errors.map((x) => tr.msg(x)).join("; ")}</td></tr>)}</tbody></table></div></>}
         </div>}
         <div className="flex justify-end gap-2"><button className="btn-secondary" onClick={close}>{tr("Cancel")}</button><button className="btn-primary" disabled={busy || !file || !r?.valid || r.errors.length > 0} onClick={() => file && send(file, true)}>{tr("Import")}</button></div>
       </div>
