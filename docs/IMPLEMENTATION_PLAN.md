@@ -27,7 +27,7 @@ The BRD asks for phased delivery with a working repository at every step. This i
 2. **In-browser RDP rendering** needs confirming against a Windows host. With the xrdp test server, the Guacamole handshake, sign-in and session start succeeded and input reached the session, but xrdp sent only cursor updates and no screen image. `.rdp` download is the fallback and always works.
 3. **SMTP** sending was not exercised against a live server here (none was available). Set `SMTP_*` and use *Mail & files → Send test email* to confirm. IMAP was verified against Dovecot.
 4. **Single-instance state.** Rate limits and WebSocket tickets are kept in memory. Run one instance, or add Redis and sticky sessions for `/ws/*` before scaling out.
-5. **Not implemented:** SSO (SAML or OIDC), GitHub integration, CSV import of issues, and translation of page bodies into Arabic (navigation and shell are translated, and the layout switches to RTL).
+5. **Not implemented:** SSO (SAML or OIDC), GitHub integration and CSV import of budget lines. Emails and exported files are in English.
 
 ## Next steps (suggested order)
 
@@ -35,5 +35,4 @@ The BRD asks for phased delivery with a working repository at every step. This i
 2. Add OIDC single sign-on (Azure AD / Entra ID), reusing `createSession()`.
 3. Add Playwright end-to-end tests for the main journeys (see [TESTING.md](TESTING.md)) to CI.
 4. Add Redis for tickets and rate limits if more than one app instance is needed.
-5. Translate page content into Arabic.
-6. Add CSV import for issues and budget lines.
+5. Add CSV import for budget lines.

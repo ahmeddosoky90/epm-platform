@@ -102,4 +102,4 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for deployment topology and sca
 - In-browser RDP was verified up to an established session against an xrdp test server, but that server sent no screen image. It still needs to be checked against a real Windows host. Downloading the `.rdp` file always works.
 - SMTP sending is wired to nodemailer but was not tested against a live mail server in development. IMAP reading and email-to-issue were tested against a real Dovecot server.
 - Rate limits, WebSocket tickets and RDP tickets are kept in memory, which assumes a single app instance. See ARCHITECTURE.md before scaling out.
-- SSO (SAML or OIDC) and a GitHub integration are designed for but not implemented. CSV import of issues is not implemented; export to Excel and CSV is.
+- SSO (SAML or OIDC) and a GitHub integration are designed for but not implemented.

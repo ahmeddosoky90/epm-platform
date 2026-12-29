@@ -7,7 +7,7 @@ npm test              # Vitest: unit and integration (needs a migrated and seede
 npm run typecheck
 ```
 
-43 tests, all passing:
+72 tests, all passing:
 
 | File | Covers |
 | --- | --- |
@@ -15,8 +15,11 @@ npm run typecheck
 | `tests/unit/schedule-mspdi.test.ts` | Critical path (float, SS with lag, summaries excluded), dependency cycles, summary roll-up; MS Project XML parse (outline, links, lag, resources, warnings), export round trip, rejection of DTDs, non-project and empty files; ISO durations |
 | `tests/unit/jql-guac.test.ts` | EQL parsing, precedence, functions, ORDER BY, error cases, unsafe sort fields; Guacamole instruction encoding and stream splitting (partial frames, non-ASCII) |
 | `tests/integration/authorization.test.ts` | Against the real database: workspace isolation for projects, issues, issue types and the audit log (404 rather than 403); member-only project visibility; PM write access only to their own projects; finance view and edit separation; issue creation by members but not executives; user and role administration restricted; escalation and self role-change guards; technical-portal permissions; credentials never returned |
+| `tests/unit/sit-fixes.test.ts` | Regression tests for the defects of the December 2026 SIT/UAT run |
+| `tests/unit/i18n.test.ts` | Arabic and English plurals, server-composed sentences, and that every translation keeps its values |
+| `tests/integration/setup-features.test.ts` | Milestones, versions, workflows, teams, workspaces, CSV import and notification preferences against the real database |
 
-The integration tests build the same `Ctx` that `getCtx()` builds, then call the service layer that the API routes use. They create one temporary project and one issue and remove them at the end.
+The integration tests build the same `Ctx` that `getCtx()` builds, then call the service layer that the API routes use. They create temporary records and remove them at the end. One empty workspace stays, because the audit log is append-only.
 
 ## Verified by hand in a real browser (Playwright, Chromium)
 
@@ -28,7 +31,7 @@ The integration tests build the same `Ctx` that `getCtx()` builds, then call the
 - SFTP list, upload and download.
 - RDP through `guacd` to xrdp: the session establishes, but the screen image was not received (see the limitations in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)).
 - Mailbox against Dovecot IMAP: a wrong password is refused with a clear message, the inbox lists, a message reads as text, and an issue is created from an email with a text attachment copied and an `.exe` attachment skipped.
-- Arabic switches the shell to right-to-left.
+- All 43 pages in English, in Arabic and at phone width (390 px): no console errors, no sideways scrolling, and a name on every form field.
 
 ## Suggested end-to-end journeys (to automate next)
 
