@@ -1572,6 +1572,7 @@ export const AR: Record<string, string> = {
   "The amount is too large once converted to the workspace currency": "المبلغ كبير جدًا بعد تحويله إلى عملة مساحة العمل",
   "The approved lines in the budget sheet total {0}, but the approved project budget is {1}. They differ by {2}. {3}": "إجمالي البنود المعتمدة في ورقة الميزانية {0}، بينما ميزانية المشروع المعتمدة {1}. الفرق {2}. {3}",
   "The assignee cannot review their own work": "لا يمكن للمسؤول مراجعة عمله",
+  "the Gmail account": "حساب Gmail",
   "the Brevo email API": "واجهة Brevo للبريد",
   "The built-in super-user role always has full access.": "دور المستخدم الأعلى المدمج له دائمًا وصول كامل.",
   "The comment is removed from the issue. This is recorded in the audit log.": "يُزال التعليق من البند. يُسجَّل ذلك في سجل التدقيق.",

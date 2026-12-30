@@ -104,6 +104,8 @@ function desiredEnv(existing, appUrl) {
     env.BREVO_API_KEY = process.env.BREVO_API_KEY;
     env.MAIL_FROM = need("MAIL_FROM");
   }
+  // Gmail through the send-mail Supabase function (docs/DEPLOY.md). Its Gmail secrets live in Supabase, not here.
+  if (process.env.MAIL_RELAY === "on") env.MAIL_RELAY_URL = `https://${db.ref}.supabase.co/functions/v1/send-mail`;
   for (const k of GENERATED) env[k] = existing[k] || randomBytes(36).toString("base64url");
   // Keep anything set by hand in the Render dashboard that this script does not own.
   return { ...existing, ...env };

@@ -1,12 +1,12 @@
-# Free hosting: Render + Supabase + Brevo, run from GitHub Actions
+# Free hosting: Render + Supabase + Gmail, run from GitHub Actions
 
-The app runs as one Docker container on Render's free web service. Supabase holds the database and uploaded files, Brevo sends email, and GitHub Actions builds, deploys and operates everything. No service in this setup needs a credit card.
+The app runs as one Docker container on Render's free web service. Supabase holds the database and uploaded files, a Supabase function sends email through Gmail, and GitHub Actions builds, deploys and operates everything. No service in this setup needs a credit card.
 
 ```
 Browser ──HTTPS/WSS──▶ Render free web service (server.ts: Next.js + SSH gateway)
                           ├──▶ Supabase Postgres (session pooler)
                           ├──▶ Supabase Storage (S3 API, bucket "epm-files")
-                          └──▶ Brevo email API (HTTPS)
+                          └──▶ Supabase function "send-mail" (HTTPS) ──▶ Gmail
 GitHub Actions ──▶ migrations, Render API (create, configure, deploy, logs), health ping, reminders, backups
 ```
 
@@ -21,12 +21,22 @@ Add these under **Settings → Secrets and variables → Actions**. They are the
 | `STORAGE_S3_ACCESS_KEY` / `STORAGE_S3_SECRET_KEY` | Supabase → Project Settings → Storage → S3 Connection → New access key |
 | `ADMIN_EMAIL` | The first administrator's email |
 | `ADMIN_PASSWORD` | Their first password (at least 10 characters). Optional when email is set up: without it they are emailed a set-password link instead |
-| `BREVO_API_KEY` | Optional. Brevo → SMTP & API → API Keys. Without it, notifications stay in the app |
+| `BREVO_API_KEY` | Optional, used instead of Gmail when set. Brevo → SMTP & API → API Keys |
 | `MAIL_FROM` | Needed with `BREVO_API_KEY`: a sender address verified in Brevo |
 
 The first deploy generates `APP_ENCRYPTION_KEY`, `CRON_SECRET` and `BACKUP_PASSPHRASE` and stores them only as Render environment variables. Later deploys never change them. Copy `BACKUP_PASSPHRASE` and `APP_ENCRYPTION_KEY` somewhere safe outside Render: you need them to restore a backup.
 
 The S3 endpoint, region and project are worked out from `SUPABASE_DB_URL`, so they need no secrets.
+
+## Email
+
+The app stores each message in the `MailOutbox` table and calls the `send-mail` function with its id. The function (`supabase/functions/send-mail`) deletes the row and sends the message through Gmail on port 465.
+
+1. Turn on 2-Step Verification for the Gmail account, then create an app password at <https://myaccount.google.com/apppasswords>.
+2. In Supabase → Edge Functions → Secrets, set `GMAIL_USER` to the Gmail address and `GMAIL_APP_PASSWORD` to the app password.
+3. Deploy the function with JWT verification off (it accepts only the one-time id of a stored message): `supabase functions deploy send-mail --no-verify-jwt`.
+
+`MAIL_RELAY: "on"` in `deploy.yml` and `ops.yml` points the app at the function. To check it, use *Mail & files → Send test email*.
 
 ## Workflows
 
@@ -46,7 +56,7 @@ The repository is public, so Actions logs are public. The scripts mask every sec
 
 - **Sleep:** Render stops a free service after 15 minutes without traffic, and it takes about a minute to wake. The 10-minute ping usually prevents this, but GitHub can delay scheduled runs.
 - **Memory:** 512 MB. The app idles at about 270 MB; `NODE_OPTIONS=--max-old-space-size=384` is set.
-- **No SMTP:** Render's free tier blocks ports 25, 465 and 587, so email goes through Brevo's HTTPS API (300 emails a day).
+- **No SMTP:** Render's free tier blocks ports 25, 465 and 587, so the app cannot reach a mail server itself. Email goes through a Supabase function over HTTPS (see Email).
 - **No RDP in the browser:** that needs an always-on `guacd` service. `.rdp` download and SSH work.
 - **Supabase:** 500 MB database and 1 GB files. A project with no activity for 7 days is paused; the health ping prevents that.
 - **Disk:** Render's disk is wiped on every deploy, which is why files live in Supabase Storage.

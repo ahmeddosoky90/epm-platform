@@ -1100,3 +1100,13 @@ model SavedReport {
 
   @@index([workspaceId, ownerId])
 }
+
+// Messages handed to the send-mail Supabase function, which deletes each one as it sends it.
+model MailOutbox {
+  id        String   @id @default(uuid())
+  to        String
+  subject   String
+  text      String
+  html      String?
+  createdAt DateTime @default(now())
+}
