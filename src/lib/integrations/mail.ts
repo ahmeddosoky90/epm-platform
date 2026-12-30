@@ -1,14 +1,16 @@
 import nodemailer from "nodemailer";
+import { prisma } from "../db";
 
 /**
- * Outgoing email. Two real transports, nothing is faked:
+ * Outgoing email. Three real transports, nothing is faked:
  *   1. Brevo HTTPS API, when BREVO_API_KEY is set. For hosts that block SMTP ports (e.g. Render's free tier).
- *   2. SMTP (nodemailer), when SMTP_HOST is set. Office 365 (smtp.office365.com:587), Gmail (app password) or any relay.
- * The sender is MAIL_FROM, falling back to SMTP_FROM, then SMTP_USER. "Name <address>" or a bare address.
- * With neither transport configured, email is disabled and callers are told so.
+ *   2. Gmail through the send-mail Supabase function (supabase/functions/send-mail), when MAIL_RELAY_URL is set. Also HTTPS only.
+ *   3. SMTP (nodemailer), when SMTP_HOST is set. Office 365 (smtp.office365.com:587), Gmail (app password) or any relay.
+ * The sender is the Gmail account for option 2. Otherwise it is MAIL_FROM, falling back to SMTP_FROM, then SMTP_USER. "Name <address>" or a bare address.
+ * With no transport configured, email is disabled and callers are told so.
  */
-export const mailProvider = (): "brevo" | "smtp" | null =>
-  process.env.BREVO_API_KEY ? "brevo" : process.env.SMTP_HOST ? "smtp" : null;
+export const mailProvider = (): "brevo" | "gmail" | "smtp" | null =>
+  process.env.BREVO_API_KEY ? "brevo" : process.env.MAIL_RELAY_URL ? "gmail" : process.env.SMTP_HOST ? "smtp" : null;
 export const mailConfigured = () => mailProvider() !== null;
 
 const fromHeader = () => process.env.MAIL_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || "";
@@ -49,9 +51,24 @@ async function sendViaBrevo(m: { to: string; subject: string; text: string; html
   return (await res.json().catch(() => ({}))) as { messageId?: string };
 }
 
+/** Stores the message, then asks the function to send it. The function reads the message from the database, so only its id travels. */
+async function sendViaRelay(m: { to: string; subject: string; text: string; html?: string }) {
+  const { id } = await prisma.mailOutbox.create({ data: { to: m.to, subject: m.subject, text: m.text, html: m.html ?? null }, select: { id: true } });
+  try {
+    const res = await fetch(process.env.MAIL_RELAY_URL!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }), signal: AbortSignal.timeout(30_000) });
+    const body = (await res.json().catch(() => ({}))) as { messageId?: string; error?: string };
+    if (!res.ok) throw new Error(`Gmail sending failed (${res.status})${body.error ? `: ${body.error}` : ""}`);
+    return body;
+  } finally {
+    // Already gone after a send. This clears it when the function never got to it, because messages can hold password links.
+    await prisma.mailOutbox.deleteMany({ where: { id } }).catch(() => {});
+  }
+}
+
 export async function sendMail(m: { to: string; subject: string; text: string; html?: string }) {
   const provider = mailProvider();
   if (!provider) throw new Error("Outgoing email is not configured");
   if (provider === "brevo") return sendViaBrevo(m);
+  if (provider === "gmail") return sendViaRelay(m);
   return getTransport().sendMail({ from: fromHeader(), ...m });
 }
