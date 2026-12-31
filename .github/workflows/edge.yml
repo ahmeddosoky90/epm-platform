@@ -1,14 +1,16 @@
 name: Cloudflare address
 # Publishes edge/worker.js, the public address in front of Render (docs/DEPLOY.md → Public address).
 on:
-  push:
-    branches: [main, claude/project-thread-icmard] # the second one only until the first test from Egypt; remove before merging
-    paths: ["edge/**", ".github/workflows/edge.yml"]
+  workflow_run: # after each deploy, because the first one creates the shared key on Render
+    workflows: [Deploy]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 concurrency: { group: edge, cancel-in-progress: false }
 permissions: { contents: read }
 jobs:
   publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -20,7 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Read the shared key from Render
-        continue-on-error: true # the key exists only after the first deploy with it; run this workflow again then
         env: { RENDER_API_KEY: "${{ secrets.RENDER_API_KEY }}" }
         run: node scripts/render.mjs export-env --optional EDGE_PROXY_KEY
       - name: Publish the Worker

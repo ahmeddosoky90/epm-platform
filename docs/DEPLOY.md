@@ -43,7 +43,8 @@ The app stores each message in the `MailOutbox` table and calls the `send-mail` 
 Many networks in Egypt cannot connect to Render's addresses (measured on 2026-12-31: most TCP connections timed out, while Cloudflare worked). A small Cloudflare Worker, `edge/worker.js`, gives the app an address on `workers.dev` and passes each request on to Render, including the SSH WebSocket.
 
 - Setup: create a free Cloudflare account, open **Workers & Pages** once so the account gets its `workers.dev` name, create an API token with the **Edit Cloudflare Workers** permissions, and save it as the `CLOUDFLARE_API_TOKEN` secret and the account ID as `CLOUDFLARE_ACCOUNT_ID`.
-- `edge.yml` publishes the Worker. `/edge-check` on its address answers without contacting Render, which shows whether a network can reach Cloudflare.
+- The address is https://lumen-pmo.ahmed90dosoky.workers.dev. It is also `APP_URL_OVERRIDE` in `deploy.yml` and `ops.yml`, so emailed links use it. The Render address keeps working for networks that can reach it.
+- `edge.yml` publishes the Worker after each successful deploy. `/edge-check` on its address answers without contacting Render, which shows whether a network can reach Cloudflare.
 - The Worker passes on the visitor's address and the public host name. The app trusts them only with `EDGE_PROXY_KEY`, which is generated on Render and copied to the Worker by `edge.yml`.
 
 ## Workflows

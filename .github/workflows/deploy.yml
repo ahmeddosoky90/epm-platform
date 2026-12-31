@@ -14,6 +14,7 @@ env:
   STORAGE_S3_SECRET_KEY: ${{ secrets.STORAGE_S3_SECRET_KEY }}
   BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
   MAIL_FROM: ${{ secrets.MAIL_FROM }}
+  APP_URL_OVERRIDE: https://lumen-pmo.ahmed90dosoky.workers.dev # public address, used in emailed links; see docs/DEPLOY.md
   MAIL_RELAY: "on" # email through Gmail; see docs/DEPLOY.md
 jobs:
   deploy:
