@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx } from "@/lib/auth";
+import { pageCtx } from "@/lib/auth";
 import { agileReports } from "@/lib/services/agile-reports";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, Stat, Chip, Empty } from "@/components/ui/bits";
@@ -9,7 +9,7 @@ import { getT } from "@/lib/i18n-server";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export default async function ProjectReports({ params, searchParams }: { params: Promise<{ key: string }>; searchParams: Promise<{ sprint?: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); const { key } = await params; const sp = await searchParams;
+  const ctx = await pageCtx(); const { key } = await params; const sp = await searchParams;
   const r = await agileReports(ctx, key, sp.sprint);
   const burnup = r.burn.map((b) => ({ date: b.date.slice(5), scope: b.scope, completed: b.completed }));
   return (

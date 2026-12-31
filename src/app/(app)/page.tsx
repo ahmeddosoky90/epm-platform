@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx } from "@/lib/auth";
+import { pageCtx } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { issueStats } from "@/lib/services/metrics";
 import { projectScope } from "@/lib/services/access";
@@ -9,7 +9,7 @@ import { getT } from "@/lib/i18n-server";
 
 export default async function Home() {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const stats = await issueStats(ctx);
   const [mine, milestones] = await Promise.all([
     prisma.issue.findMany({ where: { assigneeId: ctx.user.id, deletedAt: null, status: { category: { not: "DONE" } }, project: projectScope(ctx) }, include: { status: true, project: { select: { key: true } }, type: true }, orderBy: [{ dueDate: "asc" }], take: 8 }),

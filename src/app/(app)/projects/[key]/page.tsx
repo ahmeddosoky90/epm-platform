@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { loadProject, canManageProject } from "@/lib/services/access";
 import { projectFinancials, issueStats } from "@/lib/services/metrics";
@@ -12,7 +12,7 @@ import { getT } from "@/lib/i18n-server";
 
 export default async function ProjectOverview({ params }: { params: Promise<{ key: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); const p = await loadProject(ctx, (await params).key);
+  const ctx = await pageCtx(); const p = await loadProject(ctx, (await params).key);
   const [full, fin, stats, milestones, risks, raid, allocations, activity, reports, deps, stages, versions, objectives] = await Promise.all([
     prisma.project.findUniqueOrThrow({ where: { id: p.id }, include: { portfolio: true, program: true, objectives: { include: { objective: true } }, members: { include: { user: { select: { id: true, name: true, jobTitle: true, avatarUrl: true } } } } } }),
     projectFinancials([p.id]).then((m) => m.get(p.id)!),

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, pagePermission, can } from "@/lib/auth";
+import { pageCtx, pagePermission, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { projectScope } from "@/lib/services/access";
 import { reportConfig } from "@/lib/reports";
@@ -10,7 +10,7 @@ import { getT } from "@/lib/i18n-server";
 /** Report catalogue: every entry opens a live report or downloads an export built from current data. */
 export default async function Reports() {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "report:view");
+  const ctx = await pageCtx(); pagePermission(ctx, "report:view");
   const [projects, saved] = await Promise.all([
     prisma.project.findMany({ where: { AND: [projectScope(ctx), { archivedAt: null }] }, select: { key: true, name: true, methodology: true }, orderBy: { key: "asc" } }),
     prisma.savedReport.findMany({ where: { workspaceId: ctx.workspaceId, OR: [{ ownerId: ctx.user.id }, { shared: true }] }, orderBy: { name: "asc" } }),

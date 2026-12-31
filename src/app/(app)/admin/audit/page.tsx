@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, pagePermission } from "@/lib/auth";
+import { pageCtx, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { auditQuery } from "@/lib/services/admin";
 import { AppError } from "@/lib/errors";
@@ -8,7 +8,7 @@ import { getT } from "@/lib/i18n-server";
 type SP = Record<string, string | undefined>;
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SP> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "audit:view");
+  const ctx = await pageCtx(); pagePermission(ctx, "audit:view");
   const sp = await searchParams;
   let error: string | null = null;
   const query = (f: SP) => auditQuery(ctx, { q: f.q, eventType: f.eventType, userId: f.userId, entityType: f.entityType, from: f.from, to: f.to, page: Number(f.page ?? 1) });

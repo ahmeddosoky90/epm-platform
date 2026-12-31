@@ -1,11 +1,11 @@
-import { requireCtx, pagePermission } from "@/lib/auth";
+import { pageCtx, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { ConfigTable } from "@/components/admin/config-table";
 import { getT } from "@/lib/i18n-server";
 
 export default async function IssueTypesAdmin() {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "admin:workflows");
+  const ctx = await pageCtx(); pagePermission(ctx, "admin:workflows");
   const [types, fields] = await Promise.all([
     prisma.issueType.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: [{ level: "desc" }, { name: "asc" }] }),
     prisma.customField.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: { name: "asc" } }),

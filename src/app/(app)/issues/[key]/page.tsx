@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { getIssueDetail } from "@/lib/services/issues";
 import { UPLOAD_MAX_MB } from "@/lib/http";
 import { AppError } from "@/lib/errors";
@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { IssueView } from "@/components/issues/issue-view";
 
 export default async function IssuePage({ params }: { params: Promise<{ key: string }> }) {
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   let d;
   try { d = await getIssueDetail(ctx, (await params).key); } catch (e) { if (e instanceof AppError && e.status === 404) notFound(); throw e; }
   const [members, types, sprints, versions, projects, customFields] = await Promise.all([

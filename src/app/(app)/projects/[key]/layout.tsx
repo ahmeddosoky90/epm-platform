@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { loadProject, canManageProject } from "@/lib/services/access";
 import { AppError } from "@/lib/errors";
 import { Health, Chip, STATUS_LABEL } from "@/components/ui/bits";
@@ -9,7 +9,7 @@ import { getT } from "@/lib/i18n-server";
 
 export default async function ProjectLayout({ children, params }: { children: React.ReactNode; params: Promise<{ key: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); const { key } = await params;
+  const ctx = await pageCtx(); const { key } = await params;
   let p;
   try { p = await loadProject(ctx, key); } catch (e) { if (e instanceof AppError && e.status === 404) notFound(); throw e; }
   const stage = p.lifecycleStageId ? await prisma.lifecycleStage.findUnique({ where: { id: p.lifecycleStageId } }) : null;

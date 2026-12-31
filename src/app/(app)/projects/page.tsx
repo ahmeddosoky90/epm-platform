@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { projectScope } from "@/lib/services/access";
 import { PageHeader, Health, Chip, Progress, Avatar, STATUS_LABEL, Empty } from "@/components/ui/bits";
@@ -11,7 +11,7 @@ export const generateMetadata = pageTitle("Projects");
 
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); const sp = await searchParams;
+  const ctx = await pageCtx(); const sp = await searchParams;
   const where: Prisma.ProjectWhereInput = { AND: [projectScope(ctx), sp.archived ? { archivedAt: { not: null } } : { archivedAt: null },
     sp.status ? { status: sp.status } : {}, sp.portfolio ? { portfolioId: sp.portfolio } : {}, sp.pm ? { managerId: sp.pm } : {}, sp.bu ? { businessUnit: sp.bu } : {},
     sp.q ? { OR: [{ name: { contains: sp.q, mode: "insensitive" } }, { key: { contains: sp.q.toUpperCase() } }] } : {}] };

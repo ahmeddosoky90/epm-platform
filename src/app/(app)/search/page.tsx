@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { quickSearch } from "@/lib/services/search";
 import { PageHeader, Card, Chip } from "@/components/ui/bits";
 import { IssueSearch } from "@/components/issues/issue-search";
@@ -9,7 +9,7 @@ import { getT, pageTitle } from "@/lib/i18n-server";
 export const generateMetadata = pageTitle("Issues & search");
 export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string; jql?: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); const { q } = await searchParams;
+  const ctx = await pageCtx(); const { q } = await searchParams;
   const quick = q ? await quickSearch(ctx, q) : null;
   return (
     <>

@@ -1,12 +1,12 @@
 import { ReactNode } from "react";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { PageHeader } from "@/components/ui/bits";
 import { AdminTabs } from "@/components/admin/tabs";
 import { getT } from "@/lib/i18n-server";
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const tabs = [
     can(ctx, "admin:users") && { href: "/admin/users", label: tr("Users") },
     can(ctx, "admin:roles") && { href: "/admin/roles", label: tr("Roles & permissions") },

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx } from "@/lib/auth";
+import { pageCtx } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { projectScope } from "@/lib/services/access";
 import { PageHeader, Card, Empty, HEALTH } from "@/components/ui/bits";
@@ -11,7 +11,7 @@ const DAY = 86400000;
 /** Portfolio roadmap: every in-scope project on one timeline, grouped, with milestones and gates. */
 export default async function Roadmap({ searchParams }: { searchParams: Promise<SP> }) {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const sp = await searchParams;
   const group = sp.group === "program" || sp.group === "bu" ? sp.group : "portfolio";
   const where = {
