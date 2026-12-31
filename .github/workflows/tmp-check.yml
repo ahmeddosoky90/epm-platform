@@ -1,0 +1,17 @@
+name: Temporary live check
+on: { push: { branches: [claude/project-thread-icmard] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          B=https://lumen-pmo.ahmed90dosoky.workers.dev; O=https://lumen-pmo.onrender.com
+          curl -s -o /dev/null -w 'home %{http_code} %{redirect_url} %{time_total}s\n' $B/
+          curl -s -o /dev/null -w 'login page %{http_code} %{time_total}s\n' $B/login
+          D='{"email":"nobody@example.invalid","password":"not-a-real-password"}'; H='content-type: application/json'
+          echo "same site:  $(curl -s -w ' %{http_code}' -H "$H" -H "Origin: $B" -d "$D" $B/api/auth/login)"
+          echo "other site: $(curl -s -w ' %{http_code}' -H "$H" -H 'Origin: https://other.example' -d "$D" $B/api/auth/login)"
+          echo "forged:     $(curl -s -w ' %{http_code}' -H "$H" -H 'Origin: https://other.example' -H 'x-edge-key: guess' -H 'x-edge-host: other.example' -d "$D" $O/api/auth/login)"
+          curl -s -D- -o /dev/null $B/login | grep -i '^content-security-policy' | grep -o "connect-src[^;]*"
