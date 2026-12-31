@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx } from "@/lib/auth";
+import { pageCtx } from "@/lib/auth";
 import { PageHeader, Card } from "@/components/ui/bits";
 import { getT, pageTitle } from "@/lib/i18n-server";
 
@@ -15,7 +15,7 @@ const EQL = [
 ];
 export default async function Help() {
   const tr = await getT();
-  await requireCtx();
+  await pageCtx();
   return (<>
     <PageHeader title={tr("Help")} subtitle={tr("How Lumen PMO works and where to find things")} />
     <div className="grid lg:grid-cols-2 gap-4">

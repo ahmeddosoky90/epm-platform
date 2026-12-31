@@ -106,6 +106,12 @@ export async function getCtx(): Promise<Ctx | null> {
   };
 }
 
+/** For pages: an expired session goes to sign-in. Throwing here instead would leave an open app on an error whose "Try again" can never work. */
+export async function pageCtx(): Promise<Ctx> {
+  return (await getCtx()) ?? redirect("/login");
+}
+
+/** For API routes: an expired session is a 401. */
 export async function requireCtx(): Promise<Ctx> {
   const ctx = await getCtx();
   if (!ctx) throw unauthorized();

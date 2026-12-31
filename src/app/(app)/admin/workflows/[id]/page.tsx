@@ -1,11 +1,11 @@
-import { requireCtx, pagePermission } from "@/lib/auth";
+import { pageCtx, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { workflowDetail } from "@/lib/services/admin";
 import { WorkflowActions } from "@/components/admin/workflow-list";
 import { WorkflowEditor } from "@/components/admin/workflow-editor";
 
 export default async function WorkflowPage({ params }: { params: Promise<{ id: string }> }) {
-  const ctx = await requireCtx(); pagePermission(ctx, "admin:workflows");
+  const ctx = await pageCtx(); pagePermission(ctx, "admin:workflows");
   const wf = await workflowDetail(ctx, (await params).id);
   const [roles, history, others] = await Promise.all([
     prisma.role.findMany({ where: { workspaceId: ctx.workspaceId }, select: { key: true, name: true }, orderBy: { name: "asc" } }),

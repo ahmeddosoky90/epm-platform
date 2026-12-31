@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canDecide } from "@/lib/services/governance";
 import { governanceCompliance } from "@/lib/services/metrics";
@@ -11,7 +11,7 @@ import { getT, pageTitle } from "@/lib/i18n-server";
 export const generateMetadata = pageTitle("Governance");
 export default async function GovernancePage() {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const g = await governanceCompliance(ctx);
   const members = (await prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId }, include: { user: { select: { id: true, name: true } } } })).map((m) => m.user);
   const mine = g.actionable.filter((a) => canDecide(ctx, a, (a.gate?.project ?? a.changeRequest?.project)!));

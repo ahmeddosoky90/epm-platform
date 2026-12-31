@@ -1,11 +1,11 @@
-import { requireCtx, pagePermission } from "@/lib/auth";
+import { pageCtx, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { ConfigTable } from "@/components/admin/config-table";
 import { getT } from "@/lib/i18n-server";
 
 export default async function GovernanceAdmin() {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "admin:workspace");
+  const ctx = await pageCtx(); pagePermission(ctx, "admin:workspace");
   const [stages, gates, criteria, roles, templates] = await Promise.all([
     prisma.lifecycleStage.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: { sortOrder: "asc" } }),
     prisma.governanceStageDef.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: { sortOrder: "asc" } }),

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { mailStatus } from "@/lib/services/mail";
 import { projectScope } from "@/lib/services/access";
@@ -12,7 +12,7 @@ export const generateMetadata = pageTitle("Mail & files");
 
 export default async function IntegrationsPage() {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const [status, projects, types] = await Promise.all([
     mailStatus(ctx),
     prisma.project.findMany({ where: { AND: [projectScope(ctx), { archivedAt: null }] }, select: { key: true, name: true }, orderBy: { key: "asc" } }),

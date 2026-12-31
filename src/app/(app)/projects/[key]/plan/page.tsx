@@ -1,10 +1,10 @@
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { getPlan } from "@/lib/services/plan";
 import { canManageProject } from "@/lib/services/access";
 import { Gantt } from "@/components/plan/gantt";
 
 export default async function PlanPage({ params }: { params: Promise<{ key: string }> }) {
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const { key } = await params;
   const plan = await getPlan(ctx, key);
   const canEdit = can(ctx, "plan:edit") && canManageProject(ctx, plan.project) && !plan.project.archivedAt;

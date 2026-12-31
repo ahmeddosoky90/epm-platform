@@ -1,4 +1,4 @@
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { assertFinanceView, laborCosts } from "@/lib/services/finance";
 import { projectFinancials } from "@/lib/services/metrics";
@@ -11,7 +11,7 @@ import { getT } from "@/lib/i18n-server";
 
 export default async function ProjectFinance({ params }: { params: Promise<{ key: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); const p = await assertFinanceView(ctx, (await params).key);
+  const ctx = await pageCtx(); const p = await assertFinanceView(ctx, (await params).key);
   const [fin, lines, tx, labor] = await Promise.all([
     projectFinancials([p.id]).then((m) => m.get(p.id)!),
     prisma.budgetLine.findMany({ where: { projectId: p.id }, orderBy: [{ fiscalYear: "asc" }, { expenseType: "asc" }, { category: "asc" }] }),

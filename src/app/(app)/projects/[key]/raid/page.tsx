@@ -1,11 +1,11 @@
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { loadProject } from "@/lib/services/access";
 import { raidSummary } from "@/lib/services/metrics";
 import { RaidView } from "@/components/projects/raid";
 
 export default async function Raid({ params }: { params: Promise<{ key: string }> }) {
-  const ctx = await requireCtx(); const p = await loadProject(ctx, (await params).key);
+  const ctx = await pageCtx(); const p = await loadProject(ctx, (await params).key);
   const [summary, risks, items, members] = await Promise.all([
     raidSummary(ctx, [p.id]),
     prisma.risk.findMany({ where: { projectId: p.id }, orderBy: [{ status: "asc" }, { score: "desc" }] }),

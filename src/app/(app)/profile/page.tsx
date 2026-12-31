@@ -1,4 +1,4 @@
-import { requireCtx } from "@/lib/auth";
+import { pageCtx } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { PageHeader, Card } from "@/components/ui/bits";
 import { mailConfigured } from "@/lib/integrations/mail";
@@ -9,7 +9,7 @@ import { getT, pageTitle } from "@/lib/i18n-server";
 export const generateMetadata = pageTitle("Profile & security");
 export default async function Profile() {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const [u, sessions, events] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id }, select: { name: true, email: true, jobTitle: true, locale: true, mfaEnabled: true, lastLoginAt: true, passwordChangedAt: true, avatarUrl: true, notificationPrefs: true } }),
     prisma.session.findMany({ where: { userId: ctx.user.id, expiresAt: { gt: new Date() } }, orderBy: { lastSeenAt: "desc" } }),

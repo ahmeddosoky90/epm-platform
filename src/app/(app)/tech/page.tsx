@@ -1,4 +1,4 @@
-import { requireCtx, pagePermission, can } from "@/lib/auth";
+import { pageCtx, pagePermission, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { listConnections, rdpEnabled } from "@/lib/services/tech";
 import { PageHeader, Card } from "@/components/ui/bits";
@@ -8,7 +8,7 @@ import { getT, pageTitle } from "@/lib/i18n-server";
 export const generateMetadata = pageTitle("Technical portal");
 export default async function TechPage() {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "tech:access");
+  const ctx = await pageCtx(); pagePermission(ctx, "tech:access");
   const [connections, sessions] = await Promise.all([
     listConnections(ctx),
     prisma.techSession.findMany({ where: { connection: { workspaceId: ctx.workspaceId }, ...(can(ctx, "tech:manage") ? {} : { userId: ctx.user.id }) }, include: { connection: { select: { name: true, protocol: true } } }, orderBy: { startedAt: "desc" }, take: 25 }),

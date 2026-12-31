@@ -1,0 +1,32 @@
+name: Cloudflare address
+# Publishes edge/worker.js, the public address in front of Render (docs/DEPLOY.md → Public address).
+on:
+  workflow_run: # after each deploy, because the first one creates the shared key on Render
+    workflows: [Deploy]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+concurrency: { group: edge, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Read the shared key from Render
+        env: { RENDER_API_KEY: "${{ secrets.RENDER_API_KEY }}" }
+        run: node scripts/render.mjs export-env --optional EDGE_PROXY_KEY
+      - name: Publish the Worker
+        working-directory: edge
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then echo "Cloudflare secrets not set; skipping."; exit 0; fi
+          npx --yes wrangler@4.177.0 deploy
+          if [ -n "${EDGE_PROXY_KEY:-}" ]; then printf %s "$EDGE_PROXY_KEY" | npx --yes wrangler@4.177.0 secret put EDGE_PROXY_KEY; fi

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx } from "@/lib/auth";
+import { pageCtx } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { projectScope } from "@/lib/services/access";
 import { PageHeader, Empty, Chip, Card } from "@/components/ui/bits";
@@ -8,7 +8,7 @@ import { getT } from "@/lib/i18n-server";
 const COLOR: Record<string, string> = { ACTIVE: "#0a84ff", FUTURE: "#8e8e93", CLOSED: "#34c759", CANCELLED: "#ff3b30" };
 export default async function Sprints({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const state = (await searchParams).state ?? "ACTIVE";
   const sprints = await prisma.sprint.findMany({ where: { project: { AND: [projectScope(ctx), { archivedAt: null }] }, ...(state === "ALL" ? {} : { state }) }, include: { project: { select: { key: true, name: true } }, issues: { where: { deletedAt: null }, select: { storyPoints: true, status: { select: { category: true } } } } }, orderBy: [{ startDate: "desc" }] });
   return (<><PageHeader title={tr("Sprints")} subtitle={tr("Sprints across your projects")} actions={<div className="inline-flex rounded-lg bg-black/5 dark:bg-white/10 p-0.5">{["ACTIVE", "FUTURE", "CLOSED", "ALL"].map((s) => <Link key={s} href={`?state=${s}`} className={`px-3 h-8 inline-flex items-center text-sm rounded-md capitalize ${state === s ? "bg-[var(--card)] shadow-sm font-medium" : ""}`}>{tr(s.toLowerCase())}</Link>)}</div>} />

@@ -1,4 +1,4 @@
-import { requireCtx, pagePermission } from "@/lib/auth";
+import { pageCtx, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { ConfigTable } from "@/components/admin/config-table";
 import { WorkspaceSettings } from "@/components/admin/workspace-settings";
@@ -6,7 +6,7 @@ import { getT } from "@/lib/i18n-server";
 
 export default async function WorkspaceAdmin() {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "admin:workspace");
+  const ctx = await pageCtx(); pagePermission(ctx, "admin:workspace");
   const [ws, holidays, rates, depts] = await Promise.all([
     prisma.workspace.findUniqueOrThrow({ where: { id: ctx.workspaceId } }),
     prisma.holiday.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: { date: "asc" } }),

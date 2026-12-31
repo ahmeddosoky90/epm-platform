@@ -16,7 +16,8 @@ import { connectSsh } from "./src/lib/tech/ssh";
 import { guacdConnect, splitInstructions, encode } from "./src/lib/tech/guac";
 import { decryptSecret } from "./src/lib/crypto";
 import { audit } from "./src/lib/audit";
-import { CLIENT_IP_HEADER, resolveClientIp } from "./src/lib/client-ip";
+import { CLIENT_IP_HEADER } from "./src/lib/client-ip";
+import { applyProxyHeaders } from "./src/lib/edge-proxy";
 import { hasPermission } from "./src/lib/rbac/permissions";
 
 const dev = process.env.NODE_ENV !== "production";
@@ -32,7 +33,7 @@ function originOk(req: IncomingMessage) {
 }
 
 async function authorise(ws: WebSocket, req: IncomingMessage, ticketId: string, protocol: string) {
-  const ip = resolveClientIp(req.headers, req.socket.remoteAddress);
+  const ip = (req.headers[CLIENT_IP_HEADER] as string | undefined) ?? null;
   const t = consumeTicket(ticketId);
   if (!t) { ws.close(4401, "Invalid or expired ticket"); return null; }
   const [user, member, conn] = await Promise.all([
@@ -133,14 +134,14 @@ async function sshSession(ws: WebSocket, req: IncomingMessage, ticketId: string)
 app.prepare().then(() => {
   const server = createServer((req, res) => {
     // Overwrites whatever the caller sent under this name; the app reads the address only from here.
-    const ip = resolveClientIp(req.headers, req.socket.remoteAddress);
-    if (ip) req.headers[CLIENT_IP_HEADER] = ip; else delete req.headers[CLIENT_IP_HEADER];
+    applyProxyHeaders(req.headers, req.socket.remoteAddress);
     return handle(req, res, parse(req.url ?? "", true));
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   const guacWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024, handleProtocols: (p) => (p.has("guacamole") ? "guacamole" : false) });
   const nextUpgrade = app.getUpgradeHandler();
   server.on("upgrade", (req, socket, head) => {
+    applyProxyHeaders(req.headers, req.socket.remoteAddress);
     const { pathname, query } = parse(req.url ?? "", true);
     if (pathname === "/ws/ssh") {
       if (!originOk(req)) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); return; }

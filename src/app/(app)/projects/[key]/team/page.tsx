@@ -1,4 +1,4 @@
-import { requireCtx } from "@/lib/auth";
+import { pageCtx } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { loadProject, canManageProject } from "@/lib/services/access";
 import { Card } from "@/components/ui/bits";
@@ -7,7 +7,7 @@ import { getT } from "@/lib/i18n-server";
 
 export default async function TeamPage({ params }: { params: Promise<{ key: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const p = await loadProject(ctx, (await params).key, { allowArchived: true });
   const [members, wsMembers, allocations, teams] = await Promise.all([
     prisma.projectMember.findMany({ where: { projectId: p.id }, include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } } }),

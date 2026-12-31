@@ -11,7 +11,7 @@
  *
  * Inputs (env): RENDER_API_KEY, and for `sync`: SUPABASE_DB_URL, STORAGE_S3_ACCESS_KEY, STORAGE_S3_SECRET_KEY,
  * and optionally BREVO_API_KEY + MAIL_FROM (email). Secrets the app needs but nobody has to type (APP_ENCRYPTION_KEY, CRON_SECRET,
- * BACKUP_PASSPHRASE) are generated once and kept on the Render service; later syncs never change them.
+ * BACKUP_PASSPHRASE, EDGE_PROXY_KEY) are generated once and kept on the Render service; later syncs never change them.
  * Nothing secret is printed: every value is masked in the Actions log before use.
  */
 import { randomBytes } from "node:crypto";
@@ -22,7 +22,7 @@ const SERVICE_NAME = process.env.RENDER_SERVICE_NAME || "lumen-pmo";
 const REGION = process.env.RENDER_REGION || "frankfurt";
 const REPO = process.env.RENDER_REPO || `https://github.com/${process.env.GITHUB_REPOSITORY || "ahmeddosoky90/epm-platform"}`;
 const BRANCH = process.env.RENDER_BRANCH || "main";
-const GENERATED = ["APP_ENCRYPTION_KEY", "CRON_SECRET", "BACKUP_PASSPHRASE"];
+const GENERATED = ["APP_ENCRYPTION_KEY", "CRON_SECRET", "BACKUP_PASSPHRASE", "EDGE_PROXY_KEY"];
 
 const mask = (v) => { if (v && process.env.GITHUB_ACTIONS) for (const line of String(v).split("\n")) if (line) console.log(`::add-mask::${line}`); };
 const die = (msg) => { console.error(`::error::${msg}`); process.exit(1); };

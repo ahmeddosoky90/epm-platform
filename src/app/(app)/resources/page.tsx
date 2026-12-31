@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, pagePermission, can } from "@/lib/auth";
+import { pageCtx, pagePermission, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { capacityGrid } from "@/lib/services/resources";
 import { projectScope } from "@/lib/services/access";
@@ -13,7 +13,7 @@ const heat = (u: number) => (u === 0 ? "transparent" : u > 100 ? "#ff3b30" : u >
 
 export default async function ResourcesPage({ searchParams }: { searchParams: Promise<SP> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "resource:view");
+  const ctx = await pageCtx(); pagePermission(ctx, "resource:view");
   const sp = await searchParams;
   const months = sp.months === "12" ? 12 : 6;
   const [grid, departments, members, projects, allSkills] = await Promise.all([

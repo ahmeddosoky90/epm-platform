@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, can, pagePermission } from "@/lib/auth";
+import { pageCtx, can, pagePermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { portfolioSummary } from "@/lib/services/metrics";
 import { projectScope } from "@/lib/services/access";
@@ -12,7 +12,7 @@ import { getT, pageTitle } from "@/lib/i18n-server";
 export const generateMetadata = pageTitle("Portfolios");
 export default async function Portfolios() {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "portfolio:view");
+  const ctx = await pageCtx(); pagePermission(ctx, "portfolio:view");
   const [s, portfolios, objectives] = await Promise.all([portfolioSummary(ctx), prisma.portfolio.findMany({ where: { workspaceId: ctx.workspaceId }, include: { programs: true } }), prisma.strategicObjective.findMany({ where: { workspaceId: ctx.workspaceId }, include: { projects: { where: { project: projectScope(ctx) }, select: { project: { select: { key: true } } } } }, orderBy: { code: "asc" } })]);
   const goals = objectives.map((o) => ({ id: o.id, code: o.code, title: o.title, description: o.description, targetDate: o.targetDate?.toISOString() ?? null, projects: o.projects.map((p) => p.project.key).join(", ") }));
   const c = ctx.workspace.currency; const fin = can(ctx, "finance:view");

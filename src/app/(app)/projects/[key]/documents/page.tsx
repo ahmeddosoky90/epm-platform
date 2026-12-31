@@ -1,4 +1,4 @@
-import { requireCtx, can } from "@/lib/auth";
+import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { DOC_CATEGORIES, listDocuments, traceability } from "@/lib/services/documents";
 import { UPLOAD_MAX_MB } from "@/lib/http";
@@ -6,7 +6,7 @@ import { canManageProject } from "@/lib/services/access";
 import { DocumentLibrary, Traceability } from "@/components/projects/documents";
 
 export default async function DocumentsPage({ params }: { params: Promise<{ key: string }> }) {
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const { key } = await params;
   const { project: p, docs, gates, users } = await listDocuments(ctx, key);
   const [reqs, member, objectives] = await Promise.all([

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireCtx, pagePermission, can } from "@/lib/auth";
+import { pageCtx, pagePermission, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { portfolioSummary, issueStats, raidSummary, governanceCompliance } from "@/lib/services/metrics";
 import { PageHeader, Stat, Card, Health, Chip, Empty } from "@/components/ui/bits";
@@ -12,7 +12,7 @@ type View = keyof typeof VIEWS;
 
 export default async function Dashboards({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const tr = await getT();
-  const ctx = await requireCtx(); pagePermission(ctx, "report:view");
+  const ctx = await pageCtx(); pagePermission(ctx, "report:view");
   const v = (await searchParams).view;
   const view: View = v === "pmo" || v === "pm" ? v : v === "executive" ? "executive" : ctx.roleKey === "PROJECT_MANAGER" ? "pm" : ctx.roleKey === "PMO_ADMIN" ? "pmo" : "executive";
   return (<>
@@ -23,7 +23,7 @@ export default async function Dashboards({ searchParams }: { searchParams: Promi
 
 async function Executive() {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const [s, raid, gov] = await Promise.all([portfolioSummary(ctx), raidSummary(ctx), governanceCompliance(ctx)]);
   const fin = can(ctx, "finance:view"); const c = ctx.workspace.currency; const M = (x: unknown) => tr.money(x, c, "en", true);
   const byPortfolio = Object.values(s.projects.reduce<Record<string, { name: string; GREEN: number; AMBER: number; RED: number; Other: number }>>((a, p) => {
@@ -52,7 +52,7 @@ async function Executive() {
 
 async function Pmo() {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const [gov, raid, stats, crs] = await Promise.all([
     governanceCompliance(ctx), raidSummary(ctx), issueStats(ctx),
     prisma.changeRequest.groupBy({ by: ["status"], where: { project: { workspaceId: ctx.workspaceId } }, _count: true }),
@@ -79,7 +79,7 @@ async function Pmo() {
 
 async function Pm() {
   const tr = await getT();
-  const ctx = await requireCtx();
+  const ctx = await pageCtx();
   const mine = await prisma.project.findMany({ where: { workspaceId: ctx.workspaceId, archivedAt: null, OR: [{ managerId: ctx.user.id }, { members: { some: { userId: ctx.user.id, projectRole: "Manager" } } }] }, select: { id: true } });
   const ids = mine.map((p) => p.id);
   if (!ids.length) return <Empty title={tr("You don't manage any projects")}>{tr("This view lists projects where you are the project manager. Switch to the Executive or PMO view above.")}</Empty>;
