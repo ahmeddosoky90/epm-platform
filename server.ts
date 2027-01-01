@@ -7,7 +7,6 @@
  *   /ws/rdp?ticket=…   RDP in the browser (guacamole-common-js ⇄ guacd ⇄ RDP server)
  */
 import { createServer, type IncomingMessage } from "http";
-import { parse } from "url";
 import next from "next";
 import { WebSocketServer, type WebSocket } from "ws";
 import { prisma } from "./src/lib/db";
@@ -17,12 +16,18 @@ import { guacdConnect, splitInstructions, encode } from "./src/lib/tech/guac";
 import { decryptSecret } from "./src/lib/crypto";
 import { audit } from "./src/lib/audit";
 import { CLIENT_IP_HEADER } from "./src/lib/client-ip";
+import { limitBody } from "./src/lib/body-limit";
 import { applyProxyHeaders } from "./src/lib/edge-proxy";
 import { hasPermission } from "./src/lib/rbac/permissions";
 import { flushLog, log, newScope, runInScope, tagRequest, type RequestScope } from "./src/lib/log";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.PORT ?? 3000);
+const RECHECK_MS = 30_000;
+/** Unsent output above this pauses the remote side, so a fast server and a slow browser do not fill the memory. */
+const MAX_BUFFERED = 1024 * 1024;
+/** Longest unfinished instruction accepted from the browser (clipboard text is the largest). */
+const MAX_PARTIAL = 256 * 1024;
 const IDLE_MS = Number(process.env.TECH_IDLE_MINUTES ?? 30) * 60_000;
 const app = next({ dev });
 const handle = app.getRequestHandler();
@@ -34,25 +39,51 @@ function originOk(req: IncomingMessage) {
   try { return new URL(origin).host === host; } catch { return false; }
 }
 
+/** The request target is the caller's text and may not be a URL at all. */
+function requestUrl(req: IncomingMessage): URL | null {
+  const target = req.url ?? "/";
+  return target.startsWith("/") && URL.canParse("http://local" + target) ? new URL("http://local" + target) : null;
+}
+
+/** Who may use this connection right now: the sign-in the ticket came from must still exist, and so must the membership, the right and the connection. */
+async function currentAccess(t: NonNullable<ReturnType<typeof consumeTicket>>) {
+  const [session, member, conn] = await Promise.all([
+    prisma.session.findFirst({ where: { id: t.sessionId, userId: t.userId, mfaPending: false, expiresAt: { gt: new Date() } }, include: { user: true } }),
+    prisma.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: t.workspaceId, userId: t.userId } }, include: { role: true } }),
+    prisma.techConnection.findFirst({ where: { id: t.connectionId, workspaceId: t.workspaceId } }),
+  ]);
+  if (!session || !member?.isActive || !conn || !hasPermission(session.user.isPlatformAdmin ? ["*"] : member.role.permissions, "tech:access")) return null;
+  return { user: session.user, conn };
+}
+
 async function authorise(ws: WebSocket, req: IncomingMessage, ticketId: string, protocol: string) {
   const ip = (req.headers[CLIENT_IP_HEADER] as string | undefined) ?? null;
   const t = consumeTicket(ticketId);
   if (!t) { ws.close(4401, "Invalid or expired ticket"); return null; }
-  const [user, member, conn] = await Promise.all([
-    prisma.user.findUnique({ where: { id: t.userId } }),
-    prisma.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: t.workspaceId, userId: t.userId } }, include: { role: true } }),
-    prisma.techConnection.findFirst({ where: { id: t.connectionId, workspaceId: t.workspaceId } }),
-  ]);
-  const perms = user?.isPlatformAdmin ? ["*"] : member?.role.permissions ?? [];
-  if (!user?.isActive || !conn || conn.protocol !== protocol || !hasPermission(perms, "tech:access")) { ws.close(4403, "Not allowed"); return null; }
+  const access = await currentAccess(t);
+  if (!access || access.conn.protocol !== protocol) { ws.close(4403, "Not allowed"); return null; }
+  const { user, conn } = access;
+  // An open session ends soon after the person is signed out or loses the right, and when the connection is removed or moved
+  const recheck = setInterval(() => {
+    currentAccess(t).then((a) => { if (!a || a.conn.host !== conn.host || a.conn.port !== conn.port) ws.close(4403, "Access ended"); })
+      .catch((e) => log.warn("tech.recheck_failed", { connectionId: conn.id }, e));
+  }, RECHECK_MS);
+  ws.once("close", () => clearInterval(recheck));
   tagRequest({ userId: user.id, workspaceId: t.workspaceId });
   return { t, user, conn, ip };
+}
+
+/** Sends remote output to the browser and holds the remote side back while the browser is behind. */
+function relay(ws: WebSocket, source: { pause(): unknown; resume(): unknown }, data: Buffer | string) {
+  if (ws.readyState !== ws.OPEN) return;
+  ws.send(data, () => { if (ws.bufferedAmount < MAX_BUFFERED / 2) source.resume(); });
+  if (ws.bufferedAmount > MAX_BUFFERED) source.pause();
 }
 
 async function rdpSession(ws: WebSocket, req: IncomingMessage, ticketId: string) {
   const a = await authorise(ws, req, ticketId, "RDP"); if (!a) return;
   const { t, user, conn, ip } = a;
-  const q = parse(req.url ?? "", true).query;
+  const q = Object.fromEntries(requestUrl(req)?.searchParams ?? []);
   const session = await prisma.techSession.create({ data: { connectionId: conn.id, userId: user.id, ip } });
   await audit({ workspaceId: t.workspaceId, userId: user.id, eventType: "tech.rdp_started", entityType: "TechConnection", entityId: conn.id, after: { sessionId: session.id, host: conn.host, user: conn.username }, ip });
   let bytesIn = 0, bytesOut = 0, outcome = "closed";
@@ -75,7 +106,7 @@ async function rdpSession(ws: WebSocket, req: IncomingMessage, ticketId: string)
   ws.send(encode("", session.id)); // tunnel UUID: tells guacamole-common-js the tunnel is open
   touch();
   let fromGuacd = guac.leftover;
-  const flush = () => { let ins: string[]; try { [, fromGuacd, ins] = splitInstructions(fromGuacd); } catch { ws.close(1011); return; } if (ins.length && ws.readyState === ws.OPEN) { const m = ins.join(""); bytesOut += m.length; ws.send(m); } };
+  const flush = () => { let ins: string[]; try { [, fromGuacd, ins] = splitInstructions(fromGuacd); } catch { ws.close(1011); return; } if (ins.length) { const m = ins.join(""); bytesOut += m.length; relay(ws, guac!.socket, m); } };
   flush();
   guac.socket.on("data", (d: string) => { fromGuacd += d; flush(); });
   guac.socket.on("close", () => { if (outcome === "closed") outcome = "remote-closed"; ws.close(1000); });
@@ -84,6 +115,7 @@ async function rdpSession(ws: WebSocket, req: IncomingMessage, ticketId: string)
     touch(); fromClient += m.toString("utf8");
     let parsed: string[][], raw: string[];
     try { [parsed, fromClient, raw] = splitInstructions(fromClient); } catch { ws.close(1002); return; }
+    if (fromClient.length > MAX_PARTIAL) { ws.close(1009); return; }
     parsed.forEach((ins, i) => {
       if (ins[0] === "") { if (ins[1] === "ping") ws.send(raw[i]); return; } // internal tunnel opcode: answer pings, never forward
       bytesIn += raw[i].length; guac!.socket.write(raw[i]);
@@ -113,13 +145,15 @@ async function sshSession(ws: WebSocket, req: IncomingMessage, ticketId: string)
     send({ type: "status", text: `Connecting to ${conn.username}@${conn.host}:${conn.port}…\r\n` });
     ssh = await connectSsh(conn);
     if (ssh.firstUse) send({ type: "status", text: `Host key pinned: SHA256:${ssh.fingerprint}\r\n` });
-    const url = parse(req.url ?? "", true);
-    const cols = Math.min(500, Number(url.query.cols) || 120), rows = Math.min(200, Number(url.query.rows) || 32);
+    const q = requestUrl(req)?.searchParams;
+    const cols = Math.min(500, Number(q?.get("cols")) || 120), rows = Math.min(200, Number(q?.get("rows")) || 32);
+    ssh.client.on("error", (e) => { outcome = "remote-error"; log.warn("tech.connection_lost", { protocol: "SSH", connectionId: conn.id }, e); ws.close(1011); });
     ssh.client.shell({ term: "xterm-256color", cols, rows }, (err, stream) => {
       if (err) { outcome = "shell-error"; send({ type: "error", text: err.message }); ws.close(1011); return; }
       touch();
-      stream.on("data", (d: Buffer) => { bytesOut += d.length; if (ws.readyState === ws.OPEN) ws.send(d); });
-      stream.stderr.on("data", (d: Buffer) => { bytesOut += d.length; if (ws.readyState === ws.OPEN) ws.send(d); });
+      stream.on("data", (d: Buffer) => { bytesOut += d.length; relay(ws, stream, d); });
+      stream.stderr.on("data", (d: Buffer) => { bytesOut += d.length; relay(ws, stream, d); });
+      stream.on("error", () => ws.close(1011));
       stream.on("close", () => { outcome = "remote-closed"; ws.close(1000); });
       ws.on("message", (m: Buffer, isBinary: boolean) => {
         touch();
@@ -150,28 +184,35 @@ app.prepare().then(() => {
   const server = createServer((req, res) => {
     // Overwrites whatever the caller sent under this name; the app reads the address only from here.
     applyProxyHeaders(req.headers, req.socket.remoteAddress);
-    const url = parse(req.url ?? "", true), scope = newScope(req.method, url.pathname ?? "/");
+    const url = requestUrl(req);
+    if (!url) { res.writeHead(400, { Connection: "close" }).end("Bad request"); return; }
+    const scope = newScope(req.method, url.pathname);
     res.setHeader("X-Request-Id", scope.requestId);
     res.once("close", () => runInScope(scope, () => logRequest(scope, res.statusCode, res.writableFinished)));
-    return runInScope(scope, () => handle(req, res, url));
+    if (!limitBody(req, res)) return;
+    return runInScope(scope, () => handle(req, res));
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   const guacWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024, handleProtocols: (p) => (p.has("guacamole") ? "guacamole" : false) });
   const nextUpgrade = app.getUpgradeHandler();
+  const gateways: Record<string, [WebSocketServer, (ws: WebSocket, req: IncomingMessage, ticketId: string) => Promise<void>]> = { "/ws/ssh": [wss, sshSession], "/ws/rdp": [guacWss, rdpSession] };
   server.on("upgrade", (req, socket, head) => {
+    socket.on("error", () => socket.destroy());
     applyProxyHeaders(req.headers, req.socket.remoteAddress);
-    const { pathname, query } = parse(req.url ?? "", true);
-    if (pathname === "/ws/ssh") {
-      if (!originOk(req)) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); return; }
-      wss.handleUpgrade(req, socket, head, (ws) => { void runInScope(newScope("WS", pathname), () => sshSession(ws, req, String(query.ticket ?? ""))); });
+    const url = requestUrl(req);
+    if (!url) { socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); return; }
+    const gateway = Object.hasOwn(gateways, url.pathname) ? gateways[url.pathname] : null;
+    if (!gateway) {
+      if (dev) nextUpgrade(req, socket, head); else socket.end("HTTP/1.1 404 Not Found\r\n\r\n"); // Next.js uses it for hot reload only
       return;
     }
-    if (pathname === "/ws/rdp") {
-      if (!originOk(req)) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); return; }
-      guacWss.handleUpgrade(req, socket, head, (ws) => { void runInScope(newScope("WS", pathname), () => rdpSession(ws, req, String(query.ticket ?? ""))); });
-      return;
-    }
-    nextUpgrade(req, socket, head); // Next.js dev HMR
+    if (!originOk(req)) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
+    const [sockets, session] = gateway;
+    sockets.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("error", () => ws.terminate()); // an invalid frame from the browser; without a listener it would end the whole process
+      const scope = newScope("WS", url.pathname);
+      runInScope(scope, () => session(ws, req, url.searchParams.get("ticket") ?? "").catch((e) => { log.error("tech.session_failed", {}, e); ws.close(1011); }));
+    });
   });
   // The health check compares starts with stops: a start without a stop before it means the process was killed, for example for using too much memory.
   const stop = (signal: string) => { log.info("server.stopping", { signal }, { store: true }); void flushLog().finally(() => process.exit(0)); };

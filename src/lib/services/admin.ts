@@ -37,6 +37,19 @@ async function assertRoleAssignable(ctx: Ctx, roleId: string) {
   return role;
 }
 
+/**
+ * A person can belong to several workspaces but has one sign-in. Only the workspace that created the account may hand out
+ * password links, unlock or rename it; otherwise the administrator of any other workspace could take the account over.
+ */
+const managesSignIn = (ctx: Ctx, u: { homeWorkspaceId: string | null; isPlatformAdmin: boolean }) => ctx.user.isPlatformAdmin || (u.homeWorkspaceId === ctx.workspaceId && !u.isPlatformAdmin);
+
+/** Members with what the users screen shows. `managed`: this workspace manages the person's sign-in. */
+export async function listMembers(ctx: Ctx) {
+  requirePermission(ctx, "admin:users");
+  const rows = await prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId }, include: { role: { select: { id: true, name: true, key: true } }, user: { select: { id: true, email: true, name: true, jobTitle: true, lockedUntil: true, lastLoginAt: true, mfaEnabled: true, homeWorkspaceId: true, isPlatformAdmin: true } } }, orderBy: { user: { name: "asc" } } });
+  return rows.map(({ user: { homeWorkspaceId, isPlatformAdmin, ...user }, ...m }) => ({ ...m, user, managed: managesSignIn(ctx, { homeWorkspaceId, isPlatformAdmin }) }));
+}
+
 async function issueResetLink(userId: string, email: string, hours = 72) {
   const token = randomToken();
   await prisma.passwordResetToken.create({ data: { id: sha256(token), userId, expiresAt: new Date(Date.now() + hours * 3600_000) } });
@@ -52,7 +65,7 @@ export async function createUser(ctx: Ctx, b: z.infer<typeof userCreateSchema>) 
   if (b.password) { const e = validatePassword(b.password); if (e.length) throw badRequest(`Password needs: ${e.join(", ")}`); }
   const existing = await prisma.user.findUnique({ where: { email: b.email } });
   if (existing && (await prisma.workspaceMember.findFirst({ where: { userId: existing.id, workspaceId: ctx.workspaceId } }))) throw conflict("That person is already a member of this workspace");
-  const user = existing ?? await prisma.user.create({ data: { email: b.email, name: b.name, jobTitle: b.jobTitle, departmentId: b.departmentId ?? null, passwordHash: await hashPassword(b.password ?? randomToken()) } });
+  const user = existing ?? await prisma.user.create({ data: { email: b.email, name: b.name, jobTitle: b.jobTitle, departmentId: b.departmentId ?? null, homeWorkspaceId: ctx.workspaceId, passwordHash: await hashPassword(b.password ?? randomToken()) } });
   await prisma.workspaceMember.create({ data: { workspaceId: ctx.workspaceId, userId: user.id, roleId: b.roleId } });
   const invite = existing || b.password ? { link: null, emailed: false } : await issueResetLink(user.id, user.email);
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: existing ? "user.added_to_workspace" : "user.created", entityType: "User", entityId: user.id, after: { email: b.email, roleId: b.roleId }, ip: ctx.ip });
@@ -66,25 +79,29 @@ export async function updateUser(ctx: Ctx, userId: string, b: z.infer<typeof use
   const m = await prisma.workspaceMember.findFirst({ where: { userId, workspaceId: ctx.workspaceId }, include: { role: true, user: true } });
   if (!m) throw notFound("User");
   if (m.role.permissions.includes("*") && !isSuper(ctx)) throw forbidden("Only a super user can change a super user");
+  if (beyond(ctx, m.role.permissions).length) throw forbidden("You cannot change a user with administration rights you do not have");
+  const signIn = b.unlock || b.resetLink || b.revokeSessions || b.name !== undefined || b.jobTitle !== undefined || b.departmentId !== undefined;
+  if (signIn && !managesSignIn(ctx, m.user)) throw forbidden("Another workspace manages this person's sign-in. You can change their role here or deactivate them in this workspace.");
+  if (b.departmentId && !(await prisma.department.findFirst({ where: { id: b.departmentId, workspaceId: ctx.workspaceId } }))) throw badRequest("Unknown department");
   if (userId === ctx.user.id && (b.isActive === false || b.roleId)) throw badRequest("You cannot deactivate yourself or change your own role");
   if (b.roleId) {
     await assertRoleAssignable(ctx, b.roleId);
-    if (m.role.permissions.includes("*")) {
-      const supers = await prisma.workspaceMember.count({ where: { workspaceId: ctx.workspaceId, role: { permissions: { has: "*" } }, user: { isActive: true } } });
-      if (supers <= 1) throw badRequest("This is the last super user in the workspace");
-    }
-    await prisma.workspaceMember.update({ where: { id: m.id }, data: { roleId: b.roleId } });
   }
+  if ((b.roleId || b.isActive === false) && m.isActive && m.role.permissions.includes("*")) {
+    const supers = await prisma.workspaceMember.count({ where: { workspaceId: ctx.workspaceId, role: { permissions: { has: "*" } }, isActive: true } });
+    if (supers <= 1) throw badRequest("This is the last super user in the workspace");
+  }
+  if (b.roleId || b.isActive !== undefined) await prisma.workspaceMember.update({ where: { id: m.id }, data: { roleId: b.roleId, isActive: b.isActive } });
   const data: Prisma.UserUpdateInput = {};
-  if (b.isActive !== undefined) data.isActive = b.isActive;
   if (b.unlock) { data.failedLogins = 0; data.lockedUntil = null; }
   if (b.name) data.name = b.name;
   if (b.jobTitle !== undefined) data.jobTitle = b.jobTitle;
   if (b.departmentId !== undefined) data.department = b.departmentId ? { connect: { id: b.departmentId } } : { disconnect: true };
   if (Object.keys(data).length) await prisma.user.update({ where: { id: userId }, data });
-  if (b.isActive === false || b.revokeSessions || b.roleId) await prisma.session.deleteMany({ where: { userId } });
+  if (b.revokeSessions) await prisma.session.deleteMany({ where: { userId } });
+  else if (b.isActive === false || b.roleId) await prisma.session.deleteMany({ where: { userId, workspaceId: ctx.workspaceId } });
   const invite = b.resetLink ? await issueResetLink(userId, m.user.email, 24) : undefined;
-  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: b.roleId ? "user.role_changed" : b.isActive === false ? "user.deactivated" : b.isActive ? "user.reactivated" : b.resetLink ? "user.reset_link_issued" : "user.updated", entityType: "User", entityId: userId, before: { roleId: m.roleId, isActive: m.user.isActive }, after: { ...b, resetLink: undefined }, ip: ctx.ip });
+  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: b.roleId ? "user.role_changed" : b.isActive === false ? "user.deactivated" : b.isActive ? "user.reactivated" : b.resetLink ? "user.reset_link_issued" : "user.updated", entityType: "User", entityId: userId, before: { roleId: m.roleId, isActive: m.isActive }, after: { ...b, resetLink: undefined }, ip: ctx.ip });
   return { ok: true, invite };
 }
 

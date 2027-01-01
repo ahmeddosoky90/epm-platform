@@ -40,6 +40,10 @@ export function translate(lang: Lang, s: string, args: Arg[] = []): string {
  * part is translated by itself, so a stage name inside a sentence is Arabic too while keys and titles stay as they are.
  */
 const MESSAGES: [RegExp, string][] = [
+  [/^The file is not valid CSV: more than (\d+) (rows|columns)$/, "ملف CSV غير صالح: أكثر من {0} من {1}"], [/^Cannot find the mail server (\S+)$/, "تعذر العثور على خادم البريد {0}"],
+  [/^This message is larger than (\d+) MB\. Open it in your mail program\.$/, "هذه الرسالة أكبر من {0} ميغابايت. افتحها في برنامج البريد."], [/^The file is larger than (\d+) MB\. Choose a smaller file\.$/, "الملف أكبر من {0} ميغابايت. اختر ملفًا أصغر."],
+  [/^The file has more than (\d+) tasks$/, "يحتوي الملف على أكثر من {0} مهمة"], [/^The file has more than (\d+) links between tasks$/, "يحتوي الملف على أكثر من {0} رابط بين المهام"], [/^The file has more than (\d+) resource assignments$/, "يحتوي الملف على أكثر من {0} تعيين للموارد"],
+  [/^Every task needs its own UID\. This one is (?:used twice|missing): (.*)$/, "تحتاج كل مهمة إلى معرّف UID خاص بها. المعرّف مكرر أو مفقود: {0}"],
   [/^(.+) — reference ([0-9a-f]{16})$/, "{0} — المرجع {1}"],
   [/^Approval needed: ([^·]+) · (.+)$/, "مطلوب موافقتك: {0} · {1}"], [/^Approval needed: (.+)$/, "مطلوب موافقتك: {0}"], [/^Approval delegated to you: (.+)$/, "فُوّضت إليك موافقة: {0}"],
   [/^Change request (\S+) needs review$/, "طلب التغيير {0} يحتاج إلى مراجعة"], [/^(.+) was assigned to you$/, "أُسند إليك {0}"], [/^Dependency (\S+) is blocked$/, "الاعتمادية {0} معطلة"],

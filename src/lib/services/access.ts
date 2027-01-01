@@ -32,6 +32,14 @@ export function canManageProject(ctx: Ctx, p: { managerId: string | null }) {
   return can(ctx, "project:edit_all") || p.managerId === ctx.user.id;
 }
 
+/** The project as it may leave the server: without its budget, unless the caller may see finances or runs the project. */
+export function visibleProject<T extends { managerId: string | null; approvedBudget: unknown; capexBudget: unknown; opexBudget: unknown }>(ctx: Ctx, p: T) {
+  if (canSeeBudget(ctx, p)) return p;
+  const { approvedBudget: _a, capexBudget: _c, opexBudget: _o, ...rest } = p; void _a; void _c; void _o;
+  return rest;
+}
+export const canSeeBudget = (ctx: Ctx, p: { managerId: string | null }) => can(ctx, "finance:view") || canManageProject(ctx, p);
+
 /** Can the caller do delivery work (issues, documents, requirements) in this project? Never in an archived one. */
 export async function assertProjectContributor(ctx: Ctx, projectId: string) {
   const refusal = (await contributorRefusals(ctx, [projectId])).get(projectId);

@@ -71,7 +71,7 @@ async function checkRefs(tx: Tx, ws: string, d: { portfolioId?: string | null; p
     if (d.portfolioId && pg.portfolioId !== d.portfolioId) throw badRequest(pg.portfolioId ? "The program belongs to a different portfolio" : "The program is not in the selected portfolio");
     portfolioId = pg.portfolioId;
   }
-  if (d.managerId && !(await tx.workspaceMember.findFirst({ where: { workspaceId: ws, userId: d.managerId } }))) throw badRequest("Project manager must be a workspace member");
+  if (d.managerId && !(await tx.workspaceMember.findFirst({ where: { workspaceId: ws, userId: d.managerId, isActive: true } }))) throw badRequest("Project manager must be a workspace member");
   return portfolioId;
 }
 

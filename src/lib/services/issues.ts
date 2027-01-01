@@ -60,7 +60,7 @@ async function loadRefs(tx: Prisma.TransactionClient, workspaceId: string, input
   const levels = inputs.some((d) => d.typeId || d.parentId), retyped = inputs.some((d) => d.typeId);
   const parentIds = levels ? [...new Set([...newParents, ...selves.flatMap((s) => s.parentId ?? [])])] : [];
   const types = levels ? await tx.issueType.findMany({ where: { workspaceId } }) : [];
-  const members = people.length ? await tx.workspaceMember.findMany({ where: { workspaceId, userId: { in: people }, user: { isActive: true } }, select: { userId: true } }) : [];
+  const members = people.length ? await tx.workspaceMember.findMany({ where: { workspaceId, userId: { in: people }, isActive: true }, select: { userId: true } }) : [];
   const parents = parentIds.length ? await tx.issue.findMany({ where: { id: { in: parentIds } }, include: { type: true } }) : [];
   const children = retyped && selves.length ? await tx.issue.findMany({ where: { parentId: { in: selves.map((s) => s.id) }, deletedAt: null }, select: { key: true, parentId: true, type: { select: { level: true } } } }) : [];
   const above = newParents.length && selves.length ? await tx.$queryRaw<{ id: string }[]>`

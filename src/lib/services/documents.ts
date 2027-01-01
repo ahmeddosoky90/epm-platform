@@ -5,7 +5,7 @@ import { audit } from "../audit";
 import { badRequest, forbidden, notFound } from "../errors";
 import { putObject, validateUpload, safeName } from "../storage";
 import { patchOf } from "../validation";
-import { ARCHIVED, loadProject, assertProjectContributor, canManageProject } from "./access";
+import { ARCHIVED, loadProject, projectScope, assertProjectContributor, canManageProject } from "./access";
 
 export const DOC_CATEGORIES = ["Business Case", "Project Charter", "Project Plan", "Requirements", "Architecture Documents", "Test Plans", "Status Reports", "Risk Register", "Change Requests", "Meeting Minutes", "Closure Report", "Lessons Learned", "Other"] as const;
 
@@ -35,7 +35,7 @@ export async function uploadDocument(ctx: Ctx, projectKey: string, form: FormDat
     if (documentId) {
       doc = await tx.document.findFirst({ where: { id: documentId, projectId: p.id } });
       if (!doc) throw notFound("Document");
-      if (doc.status === "APPROVED") await tx.document.update({ where: { id: doc.id }, data: { status: "DRAFT" } }); // a new version needs re-approval
+      if (doc.status !== "DRAFT") await tx.document.update({ where: { id: doc.id }, data: { status: "DRAFT" } }); // a new version needs its own review and approval
     } else {
       const m = meta.parse({ title: form.get("title"), category: form.get("category"), issueKey: form.get("issueKey") || undefined, gateStageId: form.get("gateStageId") || undefined });
       if (m.gateStageId && !(await tx.governanceStageDef.findFirst({ where: { id: m.gateStageId, workspaceId: ctx.workspaceId } }))) throw badRequest("Unknown gate");
@@ -101,7 +101,7 @@ export async function traceability(ctx: Ctx, projectKey: string) {
   const p = await loadProject(ctx, projectKey, { allowArchived: true });
   const reqs = await prisma.requirement.findMany({ where: { projectId: p.id }, orderBy: { code: "asc" } });
   const keys = [...new Set(reqs.flatMap((r) => r.issueKeys))];
-  const issues = await prisma.issue.findMany({ where: { key: { in: keys }, project: { workspaceId: ctx.workspaceId }, deletedAt: null }, select: { key: true, summary: true, status: { select: { name: true, category: true } }, type: { select: { name: true } } } });
+  const issues = await prisma.issue.findMany({ where: { key: { in: keys }, project: projectScope(ctx), deletedAt: null }, select: { key: true, summary: true, status: { select: { name: true, category: true } }, type: { select: { name: true } } } });
   const byKey = new Map(issues.map((i) => [i.key, i]));
   return reqs.map((r) => {
     const linked = r.issueKeys.map((k) => byKey.get(k)).filter(Boolean) as typeof issues;

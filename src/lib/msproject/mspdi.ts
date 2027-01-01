@@ -1,4 +1,5 @@
 import { XMLParser, XMLBuilder } from "fast-xml-parser";
+import { inDateRange } from "../validation";
 
 /**
  * Microsoft Project XML (MSPDI) import/export.
@@ -14,6 +15,9 @@ export interface MspTask {
 export interface MspLink { predecessorUid: string; successorUid: string; type: "FF" | "FS" | "SF" | "SS"; lagDays: number }
 export interface MspProject { name: string | null; startDate: Date | null; finishDate: Date | null; minutesPerDay: number; tasks: MspTask[]; links: MspLink[]; warnings: string[] }
 
+/** Every later view of the plan works through all of these. */
+export const MSPDI_LIMITS = { tasks: 5_000, links: 20_000, assignments: 20_000, resourcesPerTask: 20 };
+
 export class MspdiError extends Error {}
 
 const LINK_TYPES = ["FF", "FS", "SF", "SS"] as const; // MSPDI Type 0..3
@@ -26,7 +30,7 @@ export function durationHours(v: unknown): number {
   if (!m) return 0;
   return Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0) + Number(m[3] ?? 0) / 60 + Number(m[4] ?? 0) / 3600;
 }
-const date = (v: unknown): Date | null => { if (typeof v !== "string" || !v) return null; const d = new Date(v.length === 19 ? v + "Z" : v); return isNaN(d.getTime()) ? null : d; };
+const date = (v: unknown): Date | null => { if (typeof v !== "string" || !v) return null; const d = new Date(v.length === 19 ? v + "Z" : v); return isNaN(d.getTime()) || !inDateRange(d) ? null : d; };
 const bool = (v: unknown) => v === 1 || v === "1" || v === true || v === "true";
 
 export function parseMspdi(xml: string): MspProject {
@@ -39,14 +43,22 @@ export function parseMspdi(xml: string): MspProject {
   const warnings: string[] = [];
   const resources = new Map(arr(p.Resources?.Resource).map((r: Record<string, unknown>) => [String(r.UID), String(r.Name ?? "")]));
   const assigned = new Map<string, string[]>();
-  for (const a of arr(p.Assignments?.Assignment) as Record<string, unknown>[]) {
+  const assignments = arr(p.Assignments?.Assignment) as Record<string, unknown>[];
+  if (assignments.length > MSPDI_LIMITS.assignments) throw new MspdiError(`The file has more than ${MSPDI_LIMITS.assignments} resource assignments`);
+  for (const a of assignments) {
     const name = resources.get(String(a.ResourceUID)); if (!name) continue;
-    assigned.set(String(a.TaskUID), [...(assigned.get(String(a.TaskUID)) ?? []), name]);
+    const uid = String(a.TaskUID), names = assigned.get(uid);
+    if (!names) assigned.set(uid, [name.slice(0, 80)]); else if (names.length < MSPDI_LIMITS.resourcesPerTask) names.push(name.slice(0, 80));
   }
   const tasks: MspTask[] = []; const links: MspLink[] = [];
-  for (const t of arr(p.Tasks.Task) as Record<string, unknown>[]) {
+  const listed = arr(p.Tasks.Task) as Record<string, unknown>[], seen = new Set<string>();
+  if (listed.length > MSPDI_LIMITS.tasks) throw new MspdiError(`The file has more than ${MSPDI_LIMITS.tasks} tasks`);
+  for (const t of listed) {
     const uid = String(t.UID ?? "");
     if (uid === "0" || bool(t.IsNull)) continue; // UID 0 is the project summary task
+    // Tasks find their parent and their links by UID, so a repeated one would make a task its own parent
+    if (!uid || seen.has(uid)) throw new MspdiError(`Every task needs its own UID. This one is ${uid ? "used twice" : "missing"}: ${uid || String(t.Name ?? "")}`.slice(0, 200));
+    seen.add(uid);
     const start = date(t.Start), finish = date(t.Finish);
     if (!start || !finish) { warnings.push(`Task ${uid} "${t.Name ?? ""}" skipped: no start/finish`); continue; }
     const baseline = arr(t.Baseline as Record<string, unknown> | Record<string, unknown>[]).find((b) => String(b.Number ?? "0") === "0");
@@ -65,6 +77,7 @@ export function parseMspdi(xml: string): MspProject {
     }
   }
   if (!tasks.length) throw new MspdiError("The file contains no tasks");
+  if (links.length > MSPDI_LIMITS.links) throw new MspdiError(`The file has more than ${MSPDI_LIMITS.links} links between tasks`);
   const uids = new Set(tasks.map((t) => t.uid));
   const valid = links.filter((l) => uids.has(l.predecessorUid) && uids.has(l.successorUid));
   if (valid.length < links.length) warnings.push(`Dependency links to missing tasks, ignored: ${links.length - valid.length}`);

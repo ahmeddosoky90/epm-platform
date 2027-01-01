@@ -29,6 +29,7 @@ model Workspace {
   updatedAt      DateTime @updatedAt
 
   members        WorkspaceMember[]
+  homeUsers   User[] @relation("HomeWorkspace")
   departments    Department[]
   teams          Team[]
   holidays       Holiday[]
@@ -63,8 +64,9 @@ model User {
   avatarKey      String?   // storage key of the uploaded picture
   notificationPrefs Json   @default("{}") // { muted: [kind], email: boolean }
   locale         String    @default("en")
-  isActive       Boolean   @default(true)
   isPlatformAdmin Boolean  @default(false)
+  homeWorkspaceId String?  // the workspace that created the account; only its administrators manage the sign-in
+  homeWorkspace  Workspace? @relation("HomeWorkspace", fields: [homeWorkspaceId], references: [id], onDelete: SetNull)
   failedLogins   Int       @default(0)
   lockedUntil    DateTime?
   mfaSecret      String?
@@ -91,6 +93,8 @@ model User {
   notifications  Notification[]
   approvals      Approval[] @relation("Approver")
   resetTokens    PasswordResetToken[]
+
+  @@index([homeWorkspaceId])
 }
 
 model Session {
@@ -141,6 +145,7 @@ model WorkspaceMember {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   roleId      String
   role        Role     @relation(fields: [roleId], references: [id])
+  isActive    Boolean  @default(true) // false = no access to this workspace
   createdAt   DateTime @default(now())
 
   @@unique([workspaceId, userId])

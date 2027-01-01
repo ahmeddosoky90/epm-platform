@@ -11,7 +11,7 @@ export default async function IssuePage({ params }: { params: Promise<{ key: str
   let d;
   try { d = await getIssueDetail(ctx, (await params).key); } catch (e) { if (e instanceof AppError && e.status === 404) notFound(); throw e; }
   const [members, types, sprints, versions, projects, customFields] = await Promise.all([
-    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, user: { isActive: true } }, include: { user: { select: { id: true, name: true } } } }),
+    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, isActive: true }, include: { user: { select: { id: true, name: true } } } }),
     prisma.issueType.findMany({ where: { workspaceId: ctx.workspaceId } }),
     prisma.sprint.findMany({ where: { projectId: d.issue.projectId, state: { in: ["FUTURE", "ACTIVE"] } } }),
     prisma.version.findMany({ where: { projectId: d.issue.projectId } }),

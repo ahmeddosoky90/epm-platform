@@ -8,10 +8,10 @@ import { hasPermission, type Permission } from "./rbac/permissions";
 import { audit } from "./audit";
 import { CLIENT_IP_HEADER } from "./client-ip";
 import { tagRequest } from "./log";
+import { SESSION_COOKIE } from "./session-cookie";
 import { hashPassword, verifyAgainstDummy, verifyPassword } from "./password-hash";
 export { hashPassword, verifyPassword };
 
-export const SESSION_COOKIE = "epm_session";
 const TTL_HOURS = Number(process.env.SESSION_TTL_HOURS ?? 12);
 const IDLE_MINUTES = Number(process.env.SESSION_IDLE_MINUTES ?? 60);
 export const MAX_FAILED_LOGINS = 5;
@@ -77,7 +77,7 @@ export async function getCtx(): Promise<Ctx | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const s = await prisma.session.findUnique({ where: { id: sha256(token) }, include: { user: true } });
-  if (!s || s.mfaPending || !s.user.isActive) return null;
+  if (!s || s.mfaPending) return null;
   const now = Date.now();
   if (s.expiresAt.getTime() < now || now - s.lastSeenAt.getTime() > IDLE_MINUTES * 60_000) {
     await prisma.session.delete({ where: { id: s.id } }).catch(() => {});
@@ -87,7 +87,7 @@ export async function getCtx(): Promise<Ctx | null> {
   let member = s.workspaceId
     ? await prisma.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: s.workspaceId, userId: s.userId } }, include: { role: true, workspace: true } })
     : null;
-  if (!member) member = await prisma.workspaceMember.findFirst({ where: { userId: s.userId }, include: { role: true, workspace: true }, orderBy: { createdAt: "asc" } });
+  if (!member?.isActive) member = await prisma.workspaceMember.findFirst({ where: { userId: s.userId, isActive: true }, include: { role: true, workspace: true }, orderBy: { createdAt: "asc" } });
   if (!member) return null;
   if (now - s.lastSeenAt.getTime() > 60_000 || s.workspaceId !== member.workspaceId) {
     await prisma.session.update({ where: { id: s.id }, data: { lastSeenAt: new Date(), workspaceId: member.workspaceId } });
@@ -144,17 +144,17 @@ export async function login(email: string, password: string): Promise<{ mfaRequi
   const ip = (await headers()).get(CLIENT_IP_HEADER);
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
   const generic = new AppError(401, "INVALID_CREDENTIALS", `Email or password is incorrect. After ${MAX_FAILED_LOGINS} failed attempts an account is locked for ${LOCKOUT_MINUTES} minutes.`);
-  if (!user) { await verifyAgainstDummy(password); throw generic; }
-  const ok = await verifyPassword(password, user.passwordHash);
+  if (!user) { await verifyAgainstDummy(password, ip); throw generic; }
+  const ok = await verifyPassword(password, user.passwordHash, ip);
   if (user.lockedUntil && user.lockedUntil > new Date()) throw generic;
-  const member = await prisma.workspaceMember.findFirst({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
+  const member = await prisma.workspaceMember.findFirst({ where: { userId: user.id }, orderBy: [{ isActive: "desc" }, { createdAt: "asc" }] });
   if (!ok) { await registerFailure(user.id, member?.workspaceId, "auth.login_failed", ip); throw generic; }
-  if (!user.isActive) throw new AppError(403, "INACTIVE", "This account has been deactivated");
+  if (!member?.isActive) throw new AppError(403, "INACTIVE", "This account has been deactivated");
   // With MFA the failure counter is only cleared once the code is right; otherwise the password step would reset it for a code guesser.
   await prisma.user.update({ where: { id: user.id }, data: user.mfaEnabled ? { lockedUntil: null } : { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
-  await createSession(user.id, member?.workspaceId ?? null, user.mfaEnabled);
+  await createSession(user.id, member.workspaceId, user.mfaEnabled);
   await setLanguageCookie(user.locale);
-  await audit({ workspaceId: member?.workspaceId, userId: user.id, eventType: user.mfaEnabled ? "auth.password_ok_mfa_pending" : "auth.login", entityType: "User", entityId: user.id, ip });
+  await audit({ workspaceId: member.workspaceId, userId: user.id, eventType: user.mfaEnabled ? "auth.password_ok_mfa_pending" : "auth.login", entityType: "User", entityId: user.id, ip });
   return { mfaRequired: user.mfaEnabled };
 }
 

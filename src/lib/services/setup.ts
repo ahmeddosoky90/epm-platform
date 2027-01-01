@@ -184,7 +184,7 @@ export async function deleteVersion(ctx: Ctx, id: string) {
 /** Adds everyone in a team to a project. People who already have a project role keep it. */
 export async function addTeamToProject(ctx: Ctx, project: string, teamId: string, projectRole: string) {
   const p = await loadProject(ctx, project, { write: true });
-  const team = await prisma.team.findFirst({ where: { id: teamId, workspaceId: ctx.workspaceId }, include: { members: { where: { user: { isActive: true, memberships: { some: { workspaceId: ctx.workspaceId } } } } } } });
+  const team = await prisma.team.findFirst({ where: { id: teamId, workspaceId: ctx.workspaceId }, include: { members: { where: { user: { memberships: { some: { workspaceId: ctx.workspaceId, isActive: true } } } } } } });
   if (!team) throw notFound("Team");
   const r = await prisma.projectMember.createMany({ data: team.members.map((m) => ({ projectId: p.id, userId: m.userId, projectRole })), skipDuplicates: true });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "project.team_added", entityType: "Project", entityId: p.id, after: { team: team.name, projectRole, added: r.count }, ip: ctx.ip });

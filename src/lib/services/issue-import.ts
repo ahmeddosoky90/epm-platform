@@ -24,12 +24,11 @@ export async function importIssues(ctx: Ctx, projectKey: string, bytes: Uint8Arr
   requirePermission(ctx, "issue:create");
   const p = await loadProject(ctx, projectKey, { active: true }); await assertProjectContributor(ctx, p.id);
   let table: string[][];
-  try { table = parseCsv(decodeText(bytes)); } catch (e) { throw badRequest(`The file is not valid CSV: ${(e as Error).message}`); }
+  try { table = parseCsv(decodeText(bytes), IMPORT_MAX_ROWS + 1); } catch (e) { throw badRequest(`The file is not valid CSV: ${(e as Error).message}`); }
   if (table.length < 2) throw badRequest("The file needs a header row and at least one issue");
-  if (table.length - 1 > IMPORT_MAX_ROWS) throw badRequest(`The file has ${table.length - 1} rows. Import at most ${IMPORT_MAX_ROWS} at a time.`);
   const [types, members, fields] = await Promise.all([
     prisma.issueType.findMany({ where: { workspaceId: ctx.workspaceId } }),
-    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, user: { isActive: true } }, include: { user: { select: { id: true, name: true, email: true } } } }),
+    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, isActive: true }, include: { user: { select: { id: true, name: true, email: true } } } }),
     prisma.customField.findMany({ where: { workspaceId: ctx.workspaceId } }),
   ]);
   const heads = table[0].map((h) => h.trim().toLowerCase());

@@ -73,7 +73,7 @@ beforeAll(async () => {
   head = { user: { id: u.id, name: u.name, email: u.email, isPlatformAdmin: false, avatarUrl: null, locale: "en" }, sessionId: "test", workspaceId: m.workspaceId, workspace: m.workspace, roleKey: m.role.key, roleName: m.role.name, permissions: m.role.permissions, ip: "127.0.0.1", userAgent: "vitest" };
   state.ctx = head;
   type = Object.fromEntries((await prisma.issueType.findMany({ where: { workspaceId: head.workspaceId } })).map((t) => [t.name, t.id]));
-  members = (await prisma.workspaceMember.findMany({ where: { workspaceId: head.workspaceId, user: { isActive: true } }, take: MANY })).map((x) => x.userId);
+  members = (await prisma.workspaceMember.findMany({ where: { workspaceId: head.workspaceId, isActive: true }, take: MANY })).map((x) => x.userId);
 });
 afterAll(async () => {
   await prisma.issueLink.deleteMany({ where: { source: { projectId: { in: projectIds } } } });

@@ -109,9 +109,9 @@ describe("teams and workspaces", () => {
 
 describe("CSV import", () => {
   it("reads quotes, line breaks, semicolons, a BOM and Windows-1256 Arabic", () => {
-    expect(parseCsv('\uFEFFa,b\r\n"x, ""y""","1\n2"\r\n')).toEqual([["a", "b"], ['x, "y"', "1\n2"]]);
-    expect(parseCsv("a;b\n1;2,5")).toEqual([["a", "b"], ["1", "2,5"]]);
-    expect(() => parseCsv('a\n"open')).toThrow();
+    expect(parseCsv('\uFEFFa,b\r\n"x, ""y""","1\n2"\r\n', 10)).toEqual([["a", "b"], ['x, "y"', "1\n2"]]);
+    expect(parseCsv("a;b\n1;2,5", 10)).toEqual([["a", "b"], ["1", "2,5"]]);
+    expect(() => parseCsv('a\n"open', 10)).toThrow();
     expect(decodeText(new Uint8Array([0xe3, 0xd1, 0xcd, 0xc8, 0xc7]))).toBe("مرحبا");
     expect(toIsoDate("5/3/2027")).toBe("2027-03-05");
   });

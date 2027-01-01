@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { projectScope } from "@/lib/services/access";
+import { canSeeBudget, projectScope } from "@/lib/services/access";
 import { PageHeader, Health, Chip, Progress, Avatar, STATUS_LABEL, Empty } from "@/components/ui/bits";
 import { NewProjectButton } from "@/components/projects/new-project";
 import type { Prisma } from "@prisma/client";
@@ -50,7 +50,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
               <td><span className="flex items-center gap-2"><Avatar name={managers[p.managerId ?? ""]} size={20} /><span className="text-xs">{managers[p.managerId ?? ""] ?? "—"}</span></span></td>
               <td className="text-xs"><div>{p.portfolio?.name ?? "—"}</div><div className="muted">{p.program?.name}</div></td>
               <td><div className="flex items-center gap-2"><Progress value={p.progress} /><span className="text-xs muted w-8">{p.progress}%</span></div></td>
-              <td className="text-xs whitespace-nowrap">{tr.money(p.approvedBudget, p.currency, ctx.user.locale, true)}</td>
+              <td className="text-xs whitespace-nowrap">{canSeeBudget(ctx, p) ? tr.money(p.approvedBudget, p.currency, ctx.user.locale, true) : "—"}</td>
               <td className="text-xs whitespace-nowrap">{tr.date(p.plannedEndDate, ctx.workspace.timezone)}</td>
             </tr>))}</tbody>
         </table>}

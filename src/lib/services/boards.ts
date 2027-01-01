@@ -1,6 +1,6 @@
 import { prisma } from "../db";
 import type { Ctx } from "../auth";
-import { projectScope } from "./access";
+import { projectScope, visibleProject } from "./access";
 import { notFound, badRequest } from "../errors";
 import { transitionIssue, availableTransitions } from "./issues";
 import { requirePermission } from "../auth";
@@ -26,7 +26,7 @@ export async function boardData(ctx: Ctx, boardId: string) {
   });
   // Statuses that no column shows (for example one added to the workflow later) are reported, so issues never vanish silently
   const hidden = board.project.workflowId ? await prisma.workflowStatus.findMany({ where: { workflowId: board.project.workflowId, id: { notIn: statusIds }, issues: { some: { projectId: board.projectId, deletedAt: null } } }, select: { id: true, name: true, _count: { select: { issues: { where: { projectId: board.projectId, deletedAt: null } } } } } }) : [];
-  return { board, activeSprint, hidden: hidden.map((h) => ({ id: h.id, name: h.name, count: h._count.issues })), issues: issues.map((i) => ({ ...i, blocked: i.linksIn.length > 0 || i.status.name === "Blocked" })) };
+  return { board: { ...board, project: visibleProject(ctx, board.project) }, activeSprint, hidden: hidden.map((h) => ({ id: h.id, name: h.name, count: h._count.issues })), issues: issues.map((i) => ({ ...i, blocked: i.linksIn.length > 0 || i.status.name === "Blocked" })) };
 }
 
 /**

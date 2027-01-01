@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { SESSION_COOKIE } from "@/lib/session-cookie";
 
 /**
  * Content security policy: only scripts that carry this request's nonce run, so injected markup cannot execute code.
@@ -18,7 +19,7 @@ function policy(nonce: string, host: string) {
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (pathname.startsWith("/api") || pathname.startsWith("/_next") || pathname === "/favicon.ico") return NextResponse.next();
-  if (!pathname.startsWith("/login") && !pathname.startsWith("/reset") && !req.cookies.get("epm_session")) {
+  if (!pathname.startsWith("/login") && !pathname.startsWith("/reset") && !req.cookies.get(SESSION_COOKIE)) {
     const url = req.nextUrl.clone(); url.pathname = "/login"; url.search = `?next=${encodeURIComponent(pathname)}`;
     return NextResponse.redirect(url);
   }

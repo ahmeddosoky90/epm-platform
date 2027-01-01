@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { api, body } from "@/lib/api";
-import { loadProject } from "@/lib/services/access";
+import { assertProjectContributor, loadProject } from "@/lib/services/access";
 import { lockProject } from "@/lib/services/governance";
 import { requirePermission } from "@/lib/auth";
 import { riskScore } from "@/lib/calc/risk";
@@ -15,7 +15,7 @@ const base = z.object({ title: z.string().trim().min(2).max(200), description: z
 
 export const GET = api(async (_r, ctx, p) => prisma.risk.findMany({ where: { projectId: (await loadProject(ctx, p.id)).id }, orderBy: [{ status: "asc" }, { score: "desc" }] }));
 export const POST = api(async (req, ctx, p) => {
-  requirePermission(ctx, "raid:manage"); const project = await loadProject(ctx, p.id, { active: true });
+  requirePermission(ctx, "raid:manage"); const project = await loadProject(ctx, p.id, { active: true }); await assertProjectContributor(ctx, project.id);
   const b = await body(req, base);
   const r = await prisma.$transaction(async (tx) => {
     await lockProject(tx, project.id); // risks raised at the same moment get different numbers
@@ -26,7 +26,7 @@ export const POST = api(async (req, ctx, p) => {
   return r;
 });
 export const PATCH = api(async (req, ctx, p) => {
-  requirePermission(ctx, "raid:manage"); const project = await loadProject(ctx, p.id, { active: true });
+  requirePermission(ctx, "raid:manage"); const project = await loadProject(ctx, p.id, { active: true }); await assertProjectContributor(ctx, project.id);
   const { id, ...b } = await body(req, patchOf(base).extend({ id: z.string().uuid() }));
   const r = await prisma.risk.findFirst({ where: { id, projectId: project.id } }); if (!r) throw notFound("Risk");
   const prob = b.probability ?? r.probability, imp = b.impact ?? r.impact;

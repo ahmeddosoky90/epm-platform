@@ -17,7 +17,10 @@ export default {
     headers.set("x-edge-client-ip", request.headers.get("cf-connecting-ip") ?? "");
     if (env.EDGE_PROXY_KEY) headers.set("x-edge-key", env.EDGE_PROXY_KEY);
 
-    const target = new URL(url.pathname + url.search, origin);
+    // Only the path and query come from the visitor. Resolving the path as a link would let "//other.host" choose the server.
+    const target = new URL(origin);
+    target.pathname = url.pathname;
+    target.search = url.search;
     const upstream = await fetch(target, { method: request.method, headers, body: request.body, redirect: "manual" });
     if (upstream.webSocket) return upstream;
 

@@ -16,7 +16,7 @@ export default async function ProjectFinance({ params }: { params: Promise<{ key
     projectFinancials([p.id]).then((m) => m.get(p.id)!),
     prisma.budgetLine.findMany({ where: { projectId: p.id }, orderBy: [{ fiscalYear: "asc" }, { expenseType: "asc" }, { category: "asc" }] }),
     prisma.financialTransaction.findMany({ where: { projectId: p.id }, orderBy: { txDate: "desc" } }),
-    laborCosts(p.id),
+    laborCosts(ctx.workspaceId, p.id),
   ]);
   const c = p.currency; const M = (v: unknown) => tr.money(v, c, "en", true);
   // Monthly cumulative actual vs linear approved plan

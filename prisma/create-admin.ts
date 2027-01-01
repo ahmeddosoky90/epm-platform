@@ -46,14 +46,17 @@ async function main() {
   const passwordHash = await bcrypt.hash(password || randomToken(32), 12);
   const user = await prisma.user.upsert({
     where: { email },
-    create: { email, name: process.env.ADMIN_NAME?.trim() || "Administrator", passwordHash, isPlatformAdmin: true, jobTitle: "Head of PMO" },
-    update: { ...(password ? { passwordHash, passwordChangedAt: new Date() } : {}), isPlatformAdmin: true, isActive: true, failedLogins: 0, lockedUntil: null },
+    create: { email, name: process.env.ADMIN_NAME?.trim() || "Administrator", passwordHash, isPlatformAdmin: true, jobTitle: "Head of PMO", homeWorkspaceId: ws.id },
+    update: { ...(password ? { passwordHash, passwordChangedAt: new Date() } : {}), isPlatformAdmin: true, failedLogins: 0, lockedUntil: null },
   });
   await prisma.workspaceMember.upsert({
     where: { workspaceId_userId: { workspaceId: ws.id, userId: user.id } },
     create: { workspaceId: ws.id, userId: user.id, roleId: role.id },
-    update: { roleId: role.id },
+    update: { roleId: role.id, isActive: true },
   });
+  // Whoever held the account before is signed out, and links sent earlier stop working
+  await prisma.session.deleteMany({ where: { userId: user.id } });
+  await prisma.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } });
   if (!password) {
     const token = randomToken();
     await prisma.passwordResetToken.create({ data: { id: sha256(token), userId: user.id, expiresAt: new Date(Date.now() + 72 * 3600_000) } });

@@ -10,7 +10,7 @@ import { notify } from "./notify";
 export const lockProject = (tx: Prisma.TransactionClient, projectId: string) => tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${projectId} FOR UPDATE`;
 
 async function usersWithRole(workspaceId: string, roleKey: string) {
-  const m = await prisma.workspaceMember.findMany({ where: { workspaceId, role: { key: roleKey }, user: { isActive: true } }, select: { userId: true } });
+  const m = await prisma.workspaceMember.findMany({ where: { workspaceId, role: { key: roleKey }, isActive: true }, select: { userId: true } });
   return m.map((x) => x.userId);
 }
 
@@ -114,7 +114,7 @@ export async function delegate(ctx: Ctx, approvalId: string, toUserId: string) {
   if (!a || !project || project.workspaceId !== ctx.workspaceId || a.decision !== "PENDING" || a.supersededAt) throw notFound("Approval");
   if (project.archivedAt) throw forbidden(ARCHIVED);
   if (!canDecide(ctx, a, project)) throw forbidden("Only holders of the step's role can delegate it");
-  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: ctx.workspaceId, userId: toUserId } });
+  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: ctx.workspaceId, userId: toUserId, isActive: true } });
   if (!m) throw badRequest("Delegate must be a workspace member");
   await prisma.approval.update({ where: { id: a.id }, data: { approverId: toUserId, delegatedFromId: ctx.user.id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "approval.delegated", entityType: "Approval", entityId: a.id, after: { to: toUserId }, ip: ctx.ip });

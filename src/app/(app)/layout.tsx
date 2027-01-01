@@ -12,7 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const ctx = await getCtx();
   if (!ctx) redirect("/login");
   const [workspaces, unread, self] = await Promise.all([
-    prisma.workspaceMember.findMany({ where: { userId: ctx.user.id }, include: { workspace: { select: { id: true, name: true } } } }),
+    prisma.workspaceMember.findMany({ where: { userId: ctx.user.id, isActive: true }, include: { workspace: { select: { id: true, name: true } } } }),
     prisma.notification.count({ where: { userId: ctx.user.id, readAt: null } }),
     prisma.user.findUnique({ where: { id: ctx.user.id }, select: { avatarUrl: true } }),
   ]);
