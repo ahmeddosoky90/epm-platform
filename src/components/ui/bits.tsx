@@ -15,7 +15,6 @@ export function Chip({ color, children, solid }: { color: string; children: Reac
 }
 export function Health({ h }: { h: string }) { const x = HEALTH[h] ?? HEALTH.GREEN; return <Chip color={x.color}><T>{x.label}</T></Chip>; }
 export function Priority({ p }: { p: string }) { return <span className="inline-flex items-center gap-1.5 text-xs"><Dot color={PRIORITY_COLOR[p] ?? "#8e8e93"} /><T>{p}</T></span>; }
-export function StatusPill({ name, color }: { name: string; color: string }) { return <Chip color={color}><T>{name}</T></Chip>; }
 
 export function Avatar({ name, size = 24, src }: { name?: string | null; size?: number; src?: string | null }) {
   if (!name) return <span className="inline-flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 text-ink-3 text-[10px]" style={{ width: size, height: size }}>—</span>;

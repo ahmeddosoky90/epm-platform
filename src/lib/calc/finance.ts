@@ -58,4 +58,3 @@ export function plannedPercentAt(start: Date | null, end: Date | null, at = new 
   return Math.max(0, Math.min(100, ((at.getTime() - start.getTime()) / total) * 100));
 }
 
-export { sum };

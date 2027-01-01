@@ -4,8 +4,8 @@ import { audit } from "../audit";
 import { AppError, badRequest } from "../errors";
 import { decodeText, parseCsv } from "../csv";
 import { assertProjectContributor, loadProject } from "./access";
-import { checkCustomFields } from "./custom-fields";
-import { createIssue, issueCreateSchema } from "./issues";
+import { checkCustomFields, loadFieldRules } from "./custom-fields";
+import { createIssues, issueCreateSchema } from "./issues";
 
 export const IMPORT_MAX_ROWS = 500;
 const ALIASES: Record<string, string> = {
@@ -38,7 +38,13 @@ export async function importIssues(ctx: Ctx, projectKey: string, bytes: Uint8Arr
   const ignored = table[0].filter((h, i) => h.trim() && !cols[i]).map((h) => h.trim());
   const warnings = ignored.length ? [`Columns not imported: ${ignored.join(", ")}${ignored.some((h) => IGNORED.has(h.toLowerCase())) ? " (new issues start in the first status with a new key)" : ""}`] : [];
   const parents = new Map((await prisma.issue.findMany({ where: { projectId: p.id, deletedAt: null, key: { in: table.slice(1).map((r) => (r[cols.indexOf("parent")] ?? "").trim().toUpperCase()).filter(Boolean) } }, select: { id: true, key: true, type: { select: { level: true } } } })).map((i) => [i.key, i]));
-  const rows: ImportRow[] = []; const inputs: Parameters<typeof createIssue>[2][] = [];
+  const custom = table.slice(1).map((r) => Object.fromEntries([...cols.entries()].flatMap(([c, k]) => {
+    const raw = (r[c] ?? "").trim(); if (!k?.startsWith("cf:") || !raw) return [];
+    const f = fields.find((x) => x.key === k.slice(3))!;
+    return [[f.key, f.fieldType === "CHECKBOX" ? /^(yes|true|1|نعم)$/i.test(raw) : f.fieldType === "MULTISELECT" ? raw.split(";").map((s) => s.trim()).filter(Boolean) : f.fieldType === "DATE" ? toIsoDate(raw) : f.fieldType === "USER" ? members.find((m) => m.user.email.toLowerCase() === raw.toLowerCase())?.user.id ?? raw : raw] as [string, unknown]];
+  })));
+  const rules = await loadFieldRules(prisma, ctx.workspaceId, custom);
+  const rows: ImportRow[] = []; const inputs: Parameters<typeof createIssues>[2] = [];
   for (const [i, r] of table.slice(1).entries()) {
     const v = (k: string) => (cols.includes(k) ? (r[cols.indexOf(k)] ?? "").trim() : ""); const errors: string[] = [];
     const typeName = v("type") || "Task"; const type = types.find((t) => t.name.toLowerCase() === typeName.toLowerCase());
@@ -51,29 +57,20 @@ export async function importIssues(ctx: Ctx, projectKey: string, bytes: Uint8Arr
     const number = (k: string, label: string) => { if (!v(k)) return null; const n = Number(v(k)); if (!Number.isFinite(n)) { errors.push(`${label}: enter a number`); return null; } return n; };
     const points = number("storyPoints", "Story points"), hours = number("estimate", "Estimate");
     const list = (k: string) => v(k).split(/[;,]/).map((s) => s.trim()).filter(Boolean);
-    const custom: Record<string, unknown> = {};
-    for (const [c, k] of cols.entries()) if (k?.startsWith("cf:") && (r[c] ?? "").trim()) {
-      const f = fields.find((x) => x.key === k.slice(3))!, raw = r[c].trim();
-      custom[f.key] = f.fieldType === "CHECKBOX" ? /^(yes|true|1|نعم)$/i.test(raw) : f.fieldType === "MULTISELECT" ? raw.split(";").map((s) => s.trim()).filter(Boolean) : f.fieldType === "DATE" ? toIsoDate(raw) : f.fieldType === "USER" ? members.find((m) => m.user.email.toLowerCase() === raw.toLowerCase())?.user.id ?? raw : raw;
-    }
     const priority = ["Blocker", "Critical", "High", "Medium", "Low"].find((x) => x.toLowerCase() === v("priority").toLowerCase()) ?? (v("priority") || "Medium");
     const parsed = issueCreateSchema.safeParse({ summary: v("summary"), description: v("description") || undefined, typeId: type?.id ?? "00000000-0000-4000-8000-000000000000", priority, assigneeId: matches[0]?.user.id ?? null, parentId: parent?.id ?? null, storyPoints: points, originalEstimateMin: hours === null ? null : Math.round(hours * 60),
-      dueDate: v("dueDate") ? toIsoDate(v("dueDate")) : null, startDate: v("startDate") ? toIsoDate(v("startDate")) : null, labels: list("labels"), components: list("components"), severity: v("severity").toUpperCase() || null, isShowStopper: /^(yes|true|1|نعم)$/i.test(v("isShowStopper")), customFields: custom });
+      dueDate: v("dueDate") ? toIsoDate(v("dueDate")) : null, startDate: v("startDate") ? toIsoDate(v("startDate")) : null, labels: list("labels"), components: list("components"), severity: v("severity").toUpperCase() || null, isShowStopper: /^(yes|true|1|نعم)$/i.test(v("isShowStopper")), customFields: custom[i] });
     if (!parsed.success) errors.push(...parsed.error.issues.map((x) => `${String(x.path[0] ?? "row")}: ${x.message}`));
     else {
       if (parsed.data.startDate && parsed.data.dueDate && parsed.data.dueDate < parsed.data.startDate) errors.push("Due date is before start date");
-      if (type) try { await checkCustomFields(prisma, ctx.workspaceId, type.id, custom, "create"); } catch (e) { if (!(e instanceof AppError)) throw e; errors.push([e.message, ...((e.details as { reasons?: string[] } | undefined)?.reasons ?? [])].join(": ")); }
+      if (type) try { checkCustomFields(rules, type.id, custom[i], "create"); } catch (e) { if (!(e instanceof AppError)) throw e; errors.push([e.message, ...((e.details as { reasons?: string[] } | undefined)?.reasons ?? [])].join(": ")); }
       inputs.push(parsed.data);
     }
     rows.push({ line: i + 2, summary: v("summary").slice(0, 120), errors });
   }
   const failed = rows.filter((r) => r.errors.length);
   if (!commit || failed.length) return { total: rows.length, valid: rows.length - failed.length, errors: failed.slice(0, 100), warnings, created: [] as string[] };
-  const created: string[] = [];
-  for (const [i, input] of inputs.entries()) {
-    try { created.push((await createIssue(ctx, p.id, input)).key); }
-    catch (e) { if (!(e instanceof AppError)) throw e; rows[i].errors.push(e.message); }
-  }
+  const created = (await createIssues(ctx, p.id, inputs)).map((i) => i.key);
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.imported", entityType: "Project", entityId: p.id, after: { fileName, rows: rows.length, created: created.length }, ip: ctx.ip });
-  return { total: rows.length, valid: created.length, errors: rows.filter((r) => r.errors.length), warnings, created };
+  return { total: rows.length, valid: created.length, errors: [] as ImportRow[], warnings, created };
 }

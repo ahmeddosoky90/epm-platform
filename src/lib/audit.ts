@@ -19,9 +19,13 @@ const json = (v: unknown) =>
   v === undefined ? undefined : v === null ? Prisma.JsonNull : (JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue);
 
 /** Append an audit record. Pass a transaction client to keep it atomic with the change. */
-export async function audit(input: AuditInput, tx: Tx = prisma) {
-  await tx.auditLog.create({
-    data: {
+export const audit = (input: AuditInput, tx: Tx = prisma) => auditMany([input], tx);
+
+/** One audit record per changed item, written with a single statement. */
+export async function auditMany(inputs: AuditInput[], tx: Tx = prisma) {
+  if (!inputs.length) return;
+  await tx.auditLog.createMany({
+    data: inputs.map((input) => ({
       workspaceId: input.workspaceId ?? null,
       userId: input.userId ?? null,
       eventType: input.eventType,
@@ -31,6 +35,6 @@ export async function audit(input: AuditInput, tx: Tx = prisma) {
       after: json(input.after),
       ip: input.ip ?? null,
       userAgent: input.userAgent ?? null,
-    },
+    })),
   });
 }

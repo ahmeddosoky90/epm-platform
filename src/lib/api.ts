@@ -15,8 +15,7 @@ type Handler = (req: NextRequest, ctx: Ctx, params: Record<string, string>) => P
  * Wraps a REST handler: authentication, CSRF (Origin check on mutations), rate limiting,
  * uniform JSON envelope { data } / { error: { code, message, details } }.
  */
-export function api(handler: Handler, opts: { public?: false } = {}) {
-  void opts;
+export function api(handler: Handler) {
   return async (req: NextRequest, rc: RouteCtx) => {
     try {
       checkOrigin(req);

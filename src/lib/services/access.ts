@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { can, type Ctx } from "../auth";
-import { forbidden, notFound } from "../errors";
+import { forbidden, notFound, type AppError } from "../errors";
 
 export const ARCHIVED = "Project is archived and read-only";
 
@@ -34,19 +34,36 @@ export function canManageProject(ctx: Ctx, p: { managerId: string | null }) {
 
 /** Can the caller do delivery work (issues, documents, requirements) in this project? Never in an archived one. */
 export async function assertProjectContributor(ctx: Ctx, projectId: string) {
-  const p = await prisma.project.findUnique({ where: { id: projectId }, select: { managerId: true, archivedAt: true } });
-  if (p?.archivedAt) throw forbidden(ARCHIVED);
-  if (can(ctx, "project:edit_all")) return;
-  const m = await prisma.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: ctx.user.id } } });
-  if (!m && p?.managerId !== ctx.user.id) throw forbidden("You are not a member of this project");
-  if (m?.projectRole === "Viewer") throw forbidden("Project viewers cannot change work items");
+  const refusal = (await contributorRefusals(ctx, [projectId])).get(projectId);
+  if (refusal) throw refusal;
+}
+
+/** The same check for several projects at once. Projects that are missing from the result may be changed. */
+export async function contributorRefusals(ctx: Ctx, projectIds: string[]): Promise<Map<string, AppError>> {
+  const ids = [...new Set(projectIds)], all = can(ctx, "project:edit_all");
+  const projects = new Map((await prisma.project.findMany({ where: { id: { in: ids } }, select: { id: true, managerId: true, archivedAt: true } })).map((p) => [p.id, p]));
+  const roles = all ? null : new Map((await prisma.projectMember.findMany({ where: { projectId: { in: ids }, userId: ctx.user.id } })).map((m) => [m.projectId, m.projectRole]));
+  const out = new Map<string, AppError>();
+  for (const id of ids) {
+    const p = projects.get(id);
+    if (p?.archivedAt) out.set(id, forbidden(ARCHIVED));
+    else if (!roles) continue;
+    else if (!roles.has(id) && p?.managerId !== ctx.user.id) out.set(id, forbidden("You are not a member of this project"));
+    else if (roles.get(id) === "Viewer") out.set(id, forbidden("Project viewers cannot change work items"));
+  }
+  return out;
 }
 
 export async function loadIssue(ctx: Ctx, idOrKey: string) {
-  const isUuid = /^[0-9a-f-]{36}$/i.test(idOrKey);
-  const issue = await prisma.issue.findFirst({
-    where: { ...(isUuid ? { id: idOrKey } : { key: idOrKey.toUpperCase() }), project: projectScope(ctx) },
-  });
+  const [issue] = await loadIssues(ctx, [idOrKey]);
   if (!issue) throw notFound("Issue");
   return issue;
+}
+
+/** The issues the caller may see, in the order asked for. An unknown id or key gives null in its place. */
+export async function loadIssues(ctx: Ctx, idsOrKeys: string[]) {
+  const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v);
+  const found = await prisma.issue.findMany({ where: { OR: [{ id: { in: idsOrKeys.filter(isUuid) } }, { key: { in: idsOrKeys.filter((v) => !isUuid(v)).map((v) => v.toUpperCase()) } }], project: projectScope(ctx) } });
+  const by = new Map(found.flatMap((i) => [[i.id, i], [i.key, i]] as const));
+  return idsOrKeys.map((v) => by.get(isUuid(v) ? v : v.toUpperCase()) ?? null);
 }

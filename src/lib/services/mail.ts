@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
@@ -116,13 +117,14 @@ export async function emailToIssue(ctx: Ctx, b: z.infer<typeof emailToIssueSchem
   const p = await withImap(ctx, (c) => fetchParsed(c, b.folder, b.uid));
   const header = `From: ${p.from?.text ?? ""}\nDate: ${p.date?.toISOString() ?? ""}\nSubject: ${p.subject ?? ""}\n\n`;
   const issue = await createIssue(ctx, b.projectKey, { summary: (p.subject || "Email without subject").slice(0, 255), description: (header + toText(p)).slice(0, 50_000), typeId: b.typeId, priority: b.priority, labels: ["email"], dueDate: null, startDate: null });
-  const skipped: string[] = [];
+  const skipped: string[] = [], saved: Prisma.AttachmentCreateManyInput[] = [];
   if (b.includeAttachments) for (const a of p.attachments.slice(0, 20)) {
     const name = a.filename ?? "attachment.bin";
     try { validateUpload(name, a.content); } catch (e) { skipped.push(`${name}: ${(e as Error).message}`); continue; }
     const obj = await putObject(`issues/${issue.id}`, name, a.content, a.contentType || "application/octet-stream");
-    await prisma.attachment.create({ data: { issueId: issue.id, fileName: safeName(name), mimeType: a.contentType || "application/octet-stream", sizeBytes: obj.size, storageKey: obj.key, uploadedById: ctx.user.id } });
+    saved.push({ issueId: issue.id, fileName: safeName(name), mimeType: a.contentType || "application/octet-stream", sizeBytes: obj.size, storageKey: obj.key, uploadedById: ctx.user.id });
   }
+  if (saved.length) await prisma.attachment.createMany({ data: saved });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "integration.email_to_issue", entityType: "Issue", entityId: issue.id, after: { key: issue.key, messageId: p.messageId, attachments: p.attachments.length, skipped }, ip: ctx.ip });
   return { key: issue.key, skipped };
 }

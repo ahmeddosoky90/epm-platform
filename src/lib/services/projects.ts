@@ -3,12 +3,12 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
+import { nextFree } from "../unique";
 import { badRequest, conflict, forbidden } from "../errors";
 import { amount, isRealDate, patchOf } from "../validation";
 import { suggestProjectKey } from "../calc/workflow";
 import { loadProject } from "./access";
 import { createDefaultBoards } from "./bootstrap";
-export { createDefaultBoards };
 
 type Tx = Prisma.TransactionClient;
 const optDate = z.string().refine((v) => isRealDate(v.slice(0, 10)) && !Number.isNaN(Date.parse(v)), "Enter a real date (YYYY-MM-DD)").nullable().optional().transform((v) => (v ? new Date(v) : v === null ? null : undefined));
@@ -50,9 +50,9 @@ export const projectUpdateSchema = patchOf(projectCreateSchema.omit({ key: true,
 });
 
 async function uniqueKey(tx: Tx, workspaceId: string, base: string) {
-  let key = base, n = 1;
-  while (await tx.project.findUnique({ where: { workspaceId_key: { workspaceId, key } } })) key = `${base.slice(0, 8)}${++n}`;
-  return key;
+  const stem = base.slice(0, 8);
+  const taken = await tx.project.findMany({ where: { workspaceId, key: { startsWith: stem } }, select: { key: true } });
+  return nextFree(taken.map((p) => p.key), (n) => (n === 1 ? base : `${stem}${n}`));
 }
 
 /** CAPEX and OPEX are parts of the approved budget, so together they cannot be more than it. */
@@ -115,20 +115,16 @@ async function applyTemplate(tx: Tx, ctx: Ctx, projectId: string, templateId: st
   const longest = Math.max(0, ...(def.milestones ?? []).map((m) => m.offsetDays));
   const days = end ? Math.floor((end.getTime() - start.getTime()) / 86400000) : null;
   const scale = days !== null && longest > days ? days / longest : 1;
-  for (const m of def.milestones ?? []) {
+  await tx.milestone.createMany({ data: (def.milestones ?? []).map((m) => {
     const due = new Date(start.getTime() + Math.floor(m.offsetDays * scale) * 86400000);
-    await tx.milestone.create({ data: { projectId, name: m.name, dueDate: due, baselineDate: due } });
-  }
+    return { projectId, name: m.name, dueDate: due, baselineDate: due };
+  }) });
   const p = await tx.project.findUniqueOrThrow({ where: { id: projectId } });
   const initial = await tx.workflowStatus.findFirst({ where: { workflowId: p.workflowId!, isInitial: true } });
-  let counter = p.issueCounter;
-  for (const task of def.tasks ?? []) {
-    const type = await tx.issueType.findFirst({ where: { workspaceId: ctx.workspaceId, name: task.type } });
-    if (!type || !initial) continue;
-    counter++;
-    await tx.issue.create({ data: { projectId, number: counter, key: `${p.key}-${counter}`, summary: task.summary, typeId: type.id, statusId: initial.id, reporterId: ctx.user.id, rank: counter * 1000 } });
-  }
-  await tx.project.update({ where: { id: projectId }, data: { issueCounter: counter, methodology: p.methodology ?? t.methodology } });
+  const types = new Map((await tx.issueType.findMany({ where: { workspaceId: ctx.workspaceId } })).map((x) => [x.name, x.id]));
+  const tasks = initial ? (def.tasks ?? []).filter((x) => types.has(x.type)) : [];
+  await tx.issue.createMany({ data: tasks.map((task, i) => { const number = p.issueCounter + i + 1; return { projectId, number, key: `${p.key}-${number}`, summary: task.summary, typeId: types.get(task.type)!, statusId: initial!.id, reporterId: ctx.user.id, rank: number * 1000 }; }) });
+  await tx.project.update({ where: { id: projectId }, data: { issueCounter: p.issueCounter + tasks.length, methodology: p.methodology ?? t.methodology } });
 }
 
 export async function updateProject(ctx: Ctx, idOrKey: string, patch: z.infer<typeof projectUpdateSchema>) {
