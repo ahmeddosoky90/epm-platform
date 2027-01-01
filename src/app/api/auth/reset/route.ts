@@ -36,14 +36,18 @@ export async function PATCH(req: NextRequest) {
     checkOrigin(req);
     if (!rateLimit(`reset-use:${req.headers.get(CLIENT_IP_HEADER) ?? "local"}`, 10, 15 * 60_000)) throw new AppError(429, "RATE_LIMITED", "Too many requests");
     const { token, password } = z.object({ token: z.string().min(20), password: z.string().max(200) }).parse(await req.json());
-    const rec = await prisma.passwordResetToken.findUnique({ where: { id: sha256(token) } });
+    const rec = await prisma.passwordResetToken.findUnique({ where: { id: sha256(token) }, include: { user: { select: { emailVerifiedAt: true } } } });
     if (!rec || rec.usedAt || rec.expiresAt < new Date()) throw new AppError(400, "BAD_TOKEN", "This reset link is invalid or has expired");
     const errs = validatePassword(password);
     if (errs.length) throw new AppError(422, "WEAK_PASSWORD", `Password needs: ${errs.join(", ")}`);
+    // First proof that the owner of the address holds the account: whatever anyone set up on it before goes
+    const proof = rec.shown || rec.user.emailVerifiedAt ? {} : { emailVerifiedAt: new Date(), mfaEnabled: false, mfaSecret: null };
     await prisma.$transaction([
-      prisma.user.update({ where: { id: rec.userId }, data: { passwordHash: await hashPassword(password), passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null } }),
+      prisma.user.update({ where: { id: rec.userId }, data: { ...proof, passwordHash: await hashPassword(password), passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null } }),
       prisma.passwordResetToken.updateMany({ where: { userId: rec.userId, usedAt: null }, data: { usedAt: new Date() } }), // other links that are still open stop working too
       prisma.session.deleteMany({ where: { userId: rec.userId } }),
+      // An administrator saw this link. Resetting a password must not open the person's own mailbox to whoever used it
+      ...(rec.shown ? [prisma.integrationAccount.deleteMany({ where: { ownerId: rec.userId } })] : []),
     ]);
     await audit({ userId: rec.userId, eventType: "auth.password_reset", entityType: "User", entityId: rec.userId });
     return NextResponse.json({ data: { ok: true } });

@@ -9,9 +9,22 @@ export function contentDisposition(type: "attachment" | "inline", name: string):
   return `${type}; filename="${ascii}"; filename*=UTF-8''${utf8}`;
 }
 
+/** No form here sends more than a handful. Every part becomes an object, so a body full of tiny ones would fill the memory. */
+const MAX_PARTS = 50;
+function countParts(body: Buffer, boundary: string) {
+  let parts = 0;
+  for (let at = body.indexOf(`--${boundary}`); at >= 0 && parts <= MAX_PARTS; at = body.indexOf(`--${boundary}`, at + 1)) parts++;
+  return parts;
+}
+
 /** Reads a multipart body; oversize requests get a clear message instead of a parse error. */
 export async function readForm(req: Request, maxMb = UPLOAD_MAX_MB): Promise<FormData> {
   const length = Number(req.headers.get("content-length") ?? 0);
   if (length > (maxMb + 1) * 1024 * 1024) throw new AppError(413, "FILE_TOO_LARGE", `The file is larger than ${maxMb} MB. Choose a smaller file.`);
-  try { return await req.formData(); } catch { throw badRequest("The upload could not be read. Send the file again."); }
+  const unreadable = () => badRequest("The upload could not be read. Send the file again.");
+  const boundary = /^multipart\/form-data\s*;\s*boundary="?([^";\s]{1,70})"?\s*$/i.exec(req.headers.get("content-type") ?? "")?.[1];
+  if (!boundary) throw unreadable();
+  const body = Buffer.from(await req.arrayBuffer());
+  if (countParts(body, boundary) > MAX_PARTS) throw unreadable();
+  try { return await new Response(body, { headers: { "content-type": `multipart/form-data; boundary="${boundary}"` } }).formData(); } catch { throw unreadable(); }
 }

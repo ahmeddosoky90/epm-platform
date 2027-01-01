@@ -5,7 +5,7 @@ import { requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
 import { nextFree } from "../unique";
 import { badRequest, conflict, forbidden } from "../errors";
-import { amount, isRealDate, patchOf } from "../validation";
+import { amount, currencyCode, isRealDate, patchOf } from "../validation";
 import { suggestProjectKey } from "../calc/workflow";
 import { loadProject } from "./access";
 import { createDefaultBoards } from "./bootstrap";
@@ -33,7 +33,7 @@ export const projectCreateSchema = z.object({
   templateId: z.string().uuid().optional(),
   startDate: optDate,
   plannedEndDate: optDate,
-  currency: z.string().length(3).optional(),
+  currency: currencyCode.optional(),
   approvedBudget: money.optional(),
   capexBudget: money.optional(),
   opexBudget: money.optional(),
@@ -129,7 +129,7 @@ async function applyTemplate(tx: Tx, ctx: Ctx, projectId: string, templateId: st
 
 export async function updateProject(ctx: Ctx, idOrKey: string, patch: z.infer<typeof projectUpdateSchema>) {
   const p = await loadProject(ctx, idOrKey, { write: true });
-  const touchesMoney = ["approvedBudget", "capexBudget", "opexBudget"].some((k) => k in patch);
+  const touchesMoney = ["approvedBudget", "capexBudget", "opexBudget", "currency"].some((k) => k in patch);
   if (touchesMoney) { requirePermission(ctx, "finance:edit"); checkBudget({ approvedBudget: patch.approvedBudget ?? p.approvedBudget, capexBudget: patch.capexBudget ?? p.capexBudget, opexBudget: patch.opexBudget ?? p.opexBudget }); }
   const after = <K extends "startDate" | "plannedEndDate" | "actualStartDate" | "actualEndDate">(k: K) => (patch[k] !== undefined ? patch[k] : p[k]);
   if ((patch.startDate !== undefined || patch.plannedEndDate !== undefined) && after("startDate") && after("plannedEndDate") && after("plannedEndDate")! < after("startDate")!) throw badRequest("Planned end date is before start date");

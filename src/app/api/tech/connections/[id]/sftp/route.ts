@@ -1,5 +1,6 @@
 import { api } from "@/lib/api";
 import { badRequest } from "@/lib/errors";
+import { readForm } from "@/lib/http";
 import { sftpDownload, sftpList, sftpUpload } from "@/lib/services/tech";
 
 /** GET ?path=dir lists; GET ?file=path downloads. POST multipart {dir, file} uploads. */
@@ -9,8 +10,7 @@ export const GET = api(async (req, ctx, p) => {
   return sftpList(ctx, p.id, req.nextUrl.searchParams.get("path") ?? ".");
 });
 export const POST = api(async (req, ctx, p) => {
-  const form = await req.formData(); const file = form.get("file");
+  const form = await readForm(req); const file = form.get("file");
   if (!(file instanceof File)) throw badRequest("Missing file");
-  if (file.size > 100 * 1024 * 1024) throw badRequest("Max 100 MB");
   return sftpUpload(ctx, p.id, String(form.get("dir") ?? "."), file.name, Buffer.from(await file.arrayBuffer()));
 });

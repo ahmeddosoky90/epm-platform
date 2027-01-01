@@ -99,15 +99,16 @@ export async function listMessages(ctx: Ctx, opts: { folder?: string; q?: string
       const box = c.mailbox as { exists: number } | false;
       const total = box ? box.exists : 0;
       if (!total) return { folder, total: 0, messages: [] };
-      let uids: number[];
-      if (opts.q) uids = ((await c.search({ or: [{ subject: opts.q }, { from: opts.q }, { body: opts.q }] }, { uid: true })) || []) as number[];
-      else uids = ((await c.search({ all: true }, { uid: true })) || []) as number[];
-      uids = uids.slice(-(opts.limit ?? 40));
+      const limit = opts.limit ?? 40;
+      const found = opts.q ? (((await c.search({ or: [{ subject: opts.q }, { from: opts.q }, { body: opts.q }] }, { uid: true })) || []) as number[]).slice(-limit) : null;
+      const range = found ?? `${Math.max(1, total - limit + 1)}:*`; // without a search, the newest by position
       const out: { uid: number; subject: string; from: string; date: string | null; seen: boolean; hasAttachments: boolean }[] = [];
-      if (uids.length) for await (const m of c.fetch(uids, { envelope: true, flags: true, bodyStructure: true }, { uid: true })) {
+      if (range.length) for await (const m of c.fetch(range, { envelope: true, flags: true, bodyStructure: true }, { uid: !!found })) {
+        if (out.length >= limit + 20) { c.close(); throw badRequest("The mail server sent more messages than it was asked for"); } // a few may arrive while the list is read
         const from = m.envelope?.from?.[0];
+        const sent = m.envelope?.date ? new Date(m.envelope.date) : null;
         const hasAtt = JSON.stringify(m.bodyStructure ?? {}).includes('"disposition":"attachment"');
-        out.push({ uid: m.uid, subject: m.envelope?.subject ?? "(no subject)", from: from ? (from.name ? `${from.name} <${from.address}>` : from.address ?? "") : "", date: m.envelope?.date ? new Date(m.envelope.date).toISOString() : null, seen: !!m.flags?.has("\\Seen"), hasAttachments: hasAtt });
+        out.push({ uid: m.uid, subject: (m.envelope?.subject ?? "(no subject)").slice(0, 500), from: (from ? (from.name ? `${from.name} <${from.address}>` : from.address ?? "") : "").slice(0, 300), date: sent && !isNaN(sent.getTime()) ? sent.toISOString() : null, seen: !!m.flags?.has("\\Seen"), hasAttachments: hasAtt });
       }
       return { folder, total, messages: out.reverse() };
     } finally { lock.release(); }

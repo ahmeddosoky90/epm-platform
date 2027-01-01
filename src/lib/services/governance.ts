@@ -58,7 +58,7 @@ export async function submitGate(ctx: Ctx, gateId: string) {
 export function canDecide(ctx: Ctx, a: { approverRole: string; approverId: string | null; delegatedFromId: string | null }, project: { managerId: string | null }) {
   if (ctx.permissions.includes("*")) return true;
   if (a.delegatedFromId && a.approverId === ctx.user.id) return true;
-  if (a.approverRole === "PROJECT_MANAGER") return project.managerId === ctx.user.id || (ctx.roleKey === "PROJECT_MANAGER" && canManageProject(ctx, project));
+  if (a.approverRole === "PROJECT_MANAGER") return canManageProject(ctx, project) && (project.managerId === ctx.user.id || ctx.roleKey === "PROJECT_MANAGER");
   return ctx.roleKey === a.approverRole && can(ctx, "governance:approve");
 }
 

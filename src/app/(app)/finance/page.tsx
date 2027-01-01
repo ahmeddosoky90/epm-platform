@@ -1,3 +1,4 @@
+import { byName } from "@/lib/by-name";
 import Link from "next/link";
 import { pageCtx, pagePermission, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -46,7 +47,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
     return { k, approved, forecast, actual, variance: approved - forecast };
   }).sort((a, b) => b.approved - a.approved);
 
-  const byCategory = Object.entries(tx.filter((t) => t.kind === "ACTUAL").reduce<Record<string, number>>((a, t) => { a[t.category] = (a[t.category] ?? 0) + Number(t.amountBase); return a; }, {})).map(([name, value]) => ({ name, value }));
+  const byCategory = Object.entries(tx.filter((t) => t.kind === "ACTUAL").reduce<Record<string, number>>((a, t) => { a[t.category] = (a[t.category] ?? 0) + Number(t.amountBase); return a; }, byName())).map(([name, value]) => ({ name, value }));
   const league = [...s.projects].filter((p) => !D(p.approvedBudget).isZero()).sort((a, b) => Number(b.fin.eac.minus(b.fin.approved)) - Number(a.fin.eac.minus(a.fin.approved)));
   const overBudget = league.filter((p) => p.fin.eac.greaterThan(p.fin.approved));
 

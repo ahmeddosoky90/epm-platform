@@ -1,3 +1,4 @@
+import { byName } from "@/lib/by-name";
 import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { assertFinanceView, laborCosts } from "@/lib/services/finance";
@@ -23,7 +24,7 @@ export default async function ProjectFinance({ params }: { params: Promise<{ key
   const months = [...new Set(tx.filter((t) => t.kind === "ACTUAL").map((t) => t.txDate.toISOString().slice(0, 7)))].sort();
   let cum = 0; const totalMonths = p.startDate && p.plannedEndDate ? Math.max(1, Math.round((p.plannedEndDate.getTime() - p.startDate.getTime()) / (30.4 * 86400000))) : months.length || 1;
   const curve = months.map((m, i) => { cum += tx.filter((t) => t.kind === "ACTUAL" && t.txDate.toISOString().startsWith(m)).reduce((a, t) => a + Number(t.amountBase), 0); return { date: m, actual: Math.round(cum), plan: Math.round((Number(p.approvedBudget) * (i + 1)) / totalMonths) }; });
-  const byCat = Object.values(lines.reduce<Record<string, { name: string; approved: number; forecast: number; actual: number }>>((a, l) => { a[l.category] ??= { name: l.category, approved: 0, forecast: 0, actual: 0 }; a[l.category].approved += Number(l.approved); a[l.category].forecast += Number(l.forecast); return a; }, {}));
+  const byCat = Object.values(lines.reduce<Record<string, { name: string; approved: number; forecast: number; actual: number }>>((a, l) => { a[l.category] ??= { name: l.category, approved: 0, forecast: 0, actual: 0 }; a[l.category].approved += Number(l.approved); a[l.category].forecast += Number(l.forecast); return a; }, byName()));
   for (const t of tx.filter((t) => t.kind === "ACTUAL")) { const b = byCat.find((x) => x.name === t.category); if (b) b.actual += Number(t.amountBase); else byCat.push({ name: t.category, approved: 0, forecast: 0, actual: Number(t.amountBase) }); }
   const canEdit = can(ctx, "finance:edit") && (can(ctx, "project:view_all") || canManageProject(ctx, p)) && !p.archivedAt;
   const sheet = lines.reduce((a, l) => a.plus(l.approved), D(0)); const gap = sheet.minus(p.approvedBudget);

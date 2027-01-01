@@ -5,7 +5,7 @@ import net from "net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Ctx } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { visibleProject } from "@/lib/services/access";
+import { canManageProject, visibleProject } from "@/lib/services/access";
 import { createUser, listMembers, updateUser } from "@/lib/services/admin";
 import { laborCosts } from "@/lib/services/finance";
 import { runReminders } from "@/lib/services/reminders";
@@ -25,6 +25,7 @@ beforeAll(async () => { [head, retail, admin, member] = await Promise.all(["layl
 afterAll(async () => {
   await prisma.user.deleteMany({ where: { id: { in: users } } });
   await prisma.workspaceMember.deleteMany({ where: { workspaceId: retail.workspaceId, userId: member.user.id } });
+  await prisma.user.update({ where: { id: member.user.id }, data: { emailVerifiedAt: null } });
   await prisma.techConnection.deleteMany({ where: { name: "SEC test" } });
   await prisma.$disconnect();
 });
@@ -32,12 +33,15 @@ const roleIn = async (workspaceId: string, key: string) => (await prisma.role.fi
 
 describe("accounts that several workspaces share", () => {
   it("cannot be taken over by an administrator of another workspace", async () => {
-    await createUser(retail, { email: member.user.email, name: "x x", roleId: await roleIn(retail.workspaceId, "TEAM_MEMBER") });
+    const add = async () => createUser(retail, { email: member.user.email, name: "x x", roleId: await roleIn(retail.workspaceId, "TEAM_MEMBER") });
+    expect(await status(add())).toBe(409); // whoever created the account may still know its password
+    await prisma.user.update({ where: { id: member.user.id }, data: { emailVerifiedAt: new Date() } });
+    await add();
     const before = await prisma.user.findUniqueOrThrow({ where: { id: member.user.id } });
     for (const change of [{ resetLink: true }, { unlock: true }, { name: "Renamed" }, { revokeSessions: true }]) expect(await status(updateUser(retail, member.user.id, change))).toBe(403);
     expect(await prisma.passwordResetToken.count({ where: { userId: member.user.id, usedAt: null } })).toBe(0);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: member.user.id } })).name).toBe(before.name);
-    expect((await listMembers(retail)).find((m) => m.userId === member.user.id)?.managed).toBe(false);
+    expect((await listMembers(retail)).find((m) => m.userId === member.user.id)).toMatchObject({ managed: false, user: { mfaEnabled: null, lastLoginAt: null } });
     expect((await listMembers(head)).find((m) => m.userId === member.user.id)?.managed).toBe(true);
   });
   it("are deactivated in one workspace only, and the home workspace keeps control", async () => {
@@ -47,10 +51,13 @@ describe("accounts that several workspaces share", () => {
     expect(await status(updateUser(head, member.user.id, { unlock: true }))).toBe(200);
   });
   it("gives a new account to the workspace that created it, and protects platform administrators", async () => {
-    const { user } = await createUser(head, { email: "sec-test@epm.local", name: "Sec Test", roleId: await roleIn(head.workspaceId, "TEAM_MEMBER"), password: "Long-Enough-123" }); users.push(user.id);
+    const { user } = await createUser(head, { email: "sec-test@epm.local", name: "Sec Test", roleId: await roleIn(head.workspaceId, "TEAM_MEMBER") }); users.push(user.id);
     expect(await status(updateUser(head, user.id, { name: "Sec Tested" }))).toBe(200);
     await prisma.user.update({ where: { id: user.id }, data: { isPlatformAdmin: true } });
     expect(await status(updateUser(head, user.id, { resetLink: true }))).toBe(403);
+    // A new role replaces the platform-wide rights as well
+    await updateUser({ ...head, user: { ...head.user, isPlatformAdmin: true } }, user.id, { roleId: await roleIn(head.workspaceId, "AUDITOR") });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).isPlatformAdmin).toBe(false);
   });
   it("a user administrator cannot change someone with more administration rights", async () => {
     const limited = { ...admin, permissions: ["admin:users"] };
@@ -69,6 +76,12 @@ it("a stored connection secret is never sent to a changed server", async () => {
   expect(await status(saveConnection(head, { ...base, name: "SEC test", notes: "x" }, c.id))).toBe(200);
   for (const change of [{ host: "b.example" }, { port: 2222 }, { username: "other" }]) expect(await status(saveConnection(head, { ...base, ...change }, c.id))).toBe(400);
   expect(await status(saveConnection(head, { ...base, host: "b.example", secret: "new" }, c.id))).toBe(200);
+});
+
+it("a project manager whose role becomes read-only no longer changes the project", async () => {
+  const p = { managerId: member.user.id };
+  expect(canManageProject({ ...member, permissions: ["plan:edit"] }, p)).toBe(true);
+  expect(canManageProject({ ...member, permissions: ["project:view_all", "audit:view"] }, p)).toBe(false);
 });
 
 describe("project data", () => {

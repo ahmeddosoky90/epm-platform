@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { isoDate, isRealDate } from "../validation";
+import { currencyCode, isoDate, isRealDate } from "../validation";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { can, hashPassword, requirePermission, validatePassword, type Ctx } from "../auth";
+import { can, hashPassword, requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
 import { nextFree } from "../unique";
 import { addStatusToBoards } from "./setup";
@@ -24,7 +24,7 @@ const beyond = (ctx: Ctx, perms: string[]) => (isSuper(ctx) ? [] : perms.filter(
 // ───────── Users ─────────
 export const userCreateSchema = z.object({
   email: z.string().trim().toLowerCase().email(), name: z.string().trim().min(2).max(120), jobTitle: z.string().max(80).optional(),
-  roleId: z.string().uuid(), departmentId: z.string().uuid().nullable().optional(), password: z.string().max(200).optional(),
+  roleId: z.string().uuid(), departmentId: z.string().uuid().nullable().optional()
 });
 
 async function assertRoleAssignable(ctx: Ctx, roleId: string) {
@@ -47,27 +47,35 @@ const managesSignIn = (ctx: Ctx, u: { homeWorkspaceId: string | null; isPlatform
 export async function listMembers(ctx: Ctx) {
   requirePermission(ctx, "admin:users");
   const rows = await prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId }, include: { role: { select: { id: true, name: true, key: true } }, user: { select: { id: true, email: true, name: true, jobTitle: true, lockedUntil: true, lastLoginAt: true, mfaEnabled: true, homeWorkspaceId: true, isPlatformAdmin: true } } }, orderBy: { user: { name: "asc" } } });
-  return rows.map(({ user: { homeWorkspaceId, isPlatformAdmin, ...user }, ...m }) => ({ ...m, user, managed: managesSignIn(ctx, { homeWorkspaceId, isPlatformAdmin }) }));
+  return rows.map(({ user: { homeWorkspaceId, isPlatformAdmin, ...user }, ...m }) => {
+    const managed = managesSignIn(ctx, { homeWorkspaceId, isPlatformAdmin });
+    return { ...m, managed, user: managed ? user : { ...user, lockedUntil: null, lastLoginAt: null, mfaEnabled: null } }; // how someone signs in elsewhere is not this workspace's business
+  });
 }
 
-async function issueResetLink(userId: string, email: string, hours = 72) {
+/** `show`: may the administrator get the link if it cannot be emailed? Whoever has the link can sign in as the person. */
+async function issueResetLink(userId: string, email: string, hours: number, show: boolean) {
   const token = randomToken();
   await prisma.passwordResetToken.create({ data: { id: sha256(token), userId, expiresAt: new Date(Date.now() + hours * 3600_000) } });
   const link = `${process.env.APP_URL ?? ""}/reset?token=${token}`;
   let emailed = false;
   if (mailConfigured()) { try { await sendMail({ to: email, subject: "Set your Lumen PMO password", text: `An administrator created or reset your account. Set your password within ${hours} hours: ${link}` }); emailed = true; } catch { emailed = false; } }
-  return { link: emailed ? null : link, emailed };
+  if (emailed) return { link: null, emailed };
+  if (!show) { await prisma.passwordResetToken.deleteMany({ where: { id: sha256(token) } }); throw badRequest("The email could not be sent. This person also belongs to another workspace, so the link cannot be shown here."); }
+  await prisma.passwordResetToken.update({ where: { id: sha256(token) }, data: { shown: true } });
+  return { link, emailed };
 }
 
 export async function createUser(ctx: Ctx, b: z.infer<typeof userCreateSchema>) {
   requirePermission(ctx, "admin:users");
   await assertRoleAssignable(ctx, b.roleId);
-  if (b.password) { const e = validatePassword(b.password); if (e.length) throw badRequest(`Password needs: ${e.join(", ")}`); }
   const existing = await prisma.user.findUnique({ where: { email: b.email } });
   if (existing && (await prisma.workspaceMember.findFirst({ where: { userId: existing.id, workspaceId: ctx.workspaceId } }))) throw conflict("That person is already a member of this workspace");
-  const user = existing ?? await prisma.user.create({ data: { email: b.email, name: b.name, jobTitle: b.jobTitle, departmentId: b.departmentId ?? null, homeWorkspaceId: ctx.workspaceId, passwordHash: await hashPassword(b.password ?? randomToken()) } });
+  // The workspace that created the account may have set its password. Until the owner of the address has taken it over, joining here would let that workspace in
+  if (existing && !existing.emailVerifiedAt && existing.homeWorkspaceId !== ctx.workspaceId) throw conflict("This person has an account that they have not confirmed by email yet. Ask them to use \"Forgot password\" on the sign-in page, then add them again.");
+  const user = existing ?? await prisma.user.create({ data: { email: b.email, name: b.name, jobTitle: b.jobTitle, departmentId: b.departmentId ?? null, homeWorkspaceId: ctx.workspaceId, passwordHash: await hashPassword(randomToken()) } });
   await prisma.workspaceMember.create({ data: { workspaceId: ctx.workspaceId, userId: user.id, roleId: b.roleId } });
-  const invite = existing || b.password ? { link: null, emailed: false } : await issueResetLink(user.id, user.email);
+  const invite = existing ? { link: null, emailed: false } : await issueResetLink(user.id, user.email, 72, true);
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: existing ? "user.added_to_workspace" : "user.created", entityType: "User", entityId: user.id, after: { email: b.email, roleId: b.roleId }, ip: ctx.ip });
   return { user: { id: user.id, email: user.email, name: user.name }, invite };
 }
@@ -84,15 +92,19 @@ export async function updateUser(ctx: Ctx, userId: string, b: z.infer<typeof use
   if (signIn && !managesSignIn(ctx, m.user)) throw forbidden("Another workspace manages this person's sign-in. You can change their role here or deactivate them in this workspace.");
   if (b.departmentId && !(await prisma.department.findFirst({ where: { id: b.departmentId, workspaceId: ctx.workspaceId } }))) throw badRequest("Unknown department");
   if (userId === ctx.user.id && (b.isActive === false || b.roleId)) throw badRequest("You cannot deactivate yourself or change your own role");
+  const data: Prisma.UserUpdateInput = {};
+  let superRole = false;
+  if (m.user.isPlatformAdmin && !ctx.user.isPlatformAdmin && (b.roleId || b.isActive !== undefined)) throw forbidden("Only a platform administrator can change a platform administrator");
   if (b.roleId) {
-    await assertRoleAssignable(ctx, b.roleId);
+    const role = await assertRoleAssignable(ctx, b.roleId);
+    superRole = role.permissions.includes("*");
+    if (!superRole) data.isPlatformAdmin = false; // otherwise they would keep full access whatever the role says
   }
   if ((b.roleId || b.isActive === false) && m.isActive && m.role.permissions.includes("*")) {
     const supers = await prisma.workspaceMember.count({ where: { workspaceId: ctx.workspaceId, role: { permissions: { has: "*" } }, isActive: true } });
     if (supers <= 1) throw badRequest("This is the last super user in the workspace");
   }
   if (b.roleId || b.isActive !== undefined) await prisma.workspaceMember.update({ where: { id: m.id }, data: { roleId: b.roleId, isActive: b.isActive } });
-  const data: Prisma.UserUpdateInput = {};
   if (b.unlock) { data.failedLogins = 0; data.lockedUntil = null; }
   if (b.name) data.name = b.name;
   if (b.jobTitle !== undefined) data.jobTitle = b.jobTitle;
@@ -100,7 +112,9 @@ export async function updateUser(ctx: Ctx, userId: string, b: z.infer<typeof use
   if (Object.keys(data).length) await prisma.user.update({ where: { id: userId }, data });
   if (b.revokeSessions) await prisma.session.deleteMany({ where: { userId } });
   else if (b.isActive === false || b.roleId) await prisma.session.deleteMany({ where: { userId, workspaceId: ctx.workspaceId } });
-  const invite = b.resetLink ? await issueResetLink(userId, m.user.email, 24) : undefined;
+  // Links sent before stop working when the person is locked out or becomes a super user
+  if (b.revokeSessions || b.isActive === false || superRole) await prisma.passwordResetToken.deleteMany({ where: { userId, usedAt: null } });
+  const invite = b.resetLink ? await issueResetLink(userId, m.user.email, 24, ctx.user.isPlatformAdmin || !(await prisma.workspaceMember.count({ where: { userId, workspaceId: { not: ctx.workspaceId } } }))) : undefined;
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: b.roleId ? "user.role_changed" : b.isActive === false ? "user.deactivated" : b.isActive ? "user.reactivated" : b.resetLink ? "user.reset_link_issued" : "user.updated", entityType: "User", entityId: userId, before: { roleId: m.roleId, isActive: m.isActive }, after: { ...b, resetLink: undefined }, ip: ctx.ip });
   return { ok: true, invite };
 }
@@ -200,7 +214,7 @@ export async function changeWorkflow(ctx: Ctx, id: string, op: z.infer<typeof wo
 
 // ───────── Workspace configuration ─────────
 export const settingsSchema = z.object({
-  name: z.string().trim().min(2).max(120).optional(), description: z.string().max(500).nullable().optional(), timezone: z.string().max(60).optional(), currency: z.string().length(3).toUpperCase().optional(),
+  name: z.string().trim().min(2).max(120).optional(), description: z.string().max(500).nullable().optional(), timezone: z.string().max(60).optional(), currency: currencyCode.optional(),
   fiscalYearStartMonth: z.number().int().min(1).max(12).optional(), workingDays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(), hoursPerDay: z.number().min(1).max(24).optional(),
 });
 export async function updateSettings(ctx: Ctx, b: z.infer<typeof settingsSchema>) {
@@ -220,7 +234,7 @@ export const configSchema = z.discriminatedUnion("entity", [
   z.object({ entity: z.literal("template"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().trim().min(2).max(80).optional(), description: z.string().max(500).nullable().optional(), methodology: z.enum(["AGILE", "WATERFALL", "HYBRID"]).optional(), milestones: z.array(milestoneLine).max(30).optional(), tasks: z.array(taskLine).max(50).optional() }),
   z.object({ entity: z.literal("team"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().trim().min(2).max(60).optional(), memberIds: z.array(z.string().uuid()).max(200).optional() }),
   z.object({ entity: z.literal("holiday"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), date: isoDate.optional(), name: z.string().max(80).optional() }),
-  z.object({ entity: z.literal("exchangeRate"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), currency: z.string().length(3).toUpperCase().optional(), rateToBase: z.string().regex(/^\d+(\.\d{1,6})?$/).optional(), effectiveDate: isoDate.optional() }),
+  z.object({ entity: z.literal("exchangeRate"), action: z.enum(["create", "delete"]), id: z.string().uuid().optional(), currency: currencyCode.optional(), rateToBase: z.string().regex(/^\d+(\.\d{1,6})?$/).optional(), effectiveDate: isoDate.optional() }),
   z.object({ entity: z.literal("lifecycleStage"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().max(60).optional(), requiresApproval: z.boolean().optional(), sortOrder: z.number().int().optional() }),
   z.object({ entity: z.literal("gate"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().max(80).optional(), checklist: z.array(z.string().max(120)).max(30).optional(), approverRoles: z.array(z.string().max(40)).max(8).optional(), validityDays: z.number().int().min(1).max(3650).nullable().optional() }),
   z.object({ entity: z.literal("criterion"), action: z.enum(["create", "update", "delete"]), id: z.string().uuid().optional(), name: z.string().max(60).optional(), weight: z.number().min(0).max(100).optional() }),
@@ -272,8 +286,8 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
       else { await mine(prisma.lifecycleStage); const n = await prisma.project.count({ where: { lifecycleStageId: c.id } }); if (n) throw badRequest(`Projects in this stage: ${n}`); await prisma.lifecycleStage.delete({ where: { id: c.id } }); }
       break;
     case "gate":
-      if (c.action === "create") { need("name"); const g = await prisma.governanceStageDef.create({ data: { workspaceId: ws, name: c.name!, checklist: c.checklist ?? [], approverRoles: c.approverRoles ?? [], validityDays: c.validityDays ?? null, sortOrder: await prisma.governanceStageDef.count({ where: { workspaceId: ws } }) } });
-        const projects = await prisma.project.findMany({ where: { workspaceId: ws, archivedAt: null }, select: { id: true } });
+      if (c.action === "create") { need("name"); const g = await prisma.governanceStageDef.create({ data: { workspaceId: ws, name: c.name!, checklist: c.checklist ?? [], approverRoles: c.approverRoles ?? [], validityDays: c.validityDays ?? null, sortOrder: ((await prisma.governanceStageDef.aggregate({ where: { workspaceId: ws }, _max: { sortOrder: true } }))._max.sortOrder ?? -1) + 1 } });
+        const projects = await prisma.project.findMany({ where: { workspaceId: ws }, select: { id: true } }); // archived ones too: they can be restored
         await prisma.projectGate.createMany({ data: projects.map((p) => ({ projectId: p.id, stageId: g.id })), skipDuplicates: true }); result = g; }
       else if (c.action === "update") { await mine(prisma.governanceStageDef); result = await prisma.governanceStageDef.update({ where: { id: c.id }, data: { name: c.name, checklist: c.checklist, approverRoles: c.approverRoles, validityDays: c.validityDays } }); }
       else { await mine(prisma.governanceStageDef); const n = await prisma.projectGate.count({ where: { stageId: c.id, status: { not: "NOT_STARTED" } } }); if (n) throw badRequest(`Project gates that already use this definition: ${n}`); await prisma.projectGate.deleteMany({ where: { stageId: c.id } }); await prisma.governanceStageDef.delete({ where: { id: c.id } }); }

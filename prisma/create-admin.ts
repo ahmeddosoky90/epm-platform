@@ -3,7 +3,7 @@
  * Safe to run again: an existing user with ADMIN_EMAIL gets platform-admin rights and the Head of PMO
  * role. No demo data is created or removed.
  *   ADMIN_EMAIL=… [ADMIN_PASSWORD=…] [ADMIN_NAME=…] [WORKSPACE_NAME=…] [ONLY_IF_NO_USERS=true] npx tsx prisma/create-admin.ts
- * Without ADMIN_PASSWORD the account gets an unusable random password and a 72-hour "set your password"
+ * Without ADMIN_PASSWORD the account, new or existing, gets an unusable random password and a 72-hour "set your password"
  * link is emailed (needs outgoing email). The link is never printed, so CI logs stay safe to share.
  */
 import { PrismaClient } from "@prisma/client";
@@ -47,7 +47,7 @@ async function main() {
   const user = await prisma.user.upsert({
     where: { email },
     create: { email, name: process.env.ADMIN_NAME?.trim() || "Administrator", passwordHash, isPlatformAdmin: true, jobTitle: "Head of PMO", homeWorkspaceId: ws.id },
-    update: { ...(password ? { passwordHash, passwordChangedAt: new Date() } : {}), isPlatformAdmin: true, failedLogins: 0, lockedUntil: null },
+    update: { passwordHash, passwordChangedAt: new Date(), isPlatformAdmin: true, failedLogins: 0, lockedUntil: null },
   });
   await prisma.workspaceMember.upsert({
     where: { workspaceId_userId: { workspaceId: ws.id, userId: user.id } },

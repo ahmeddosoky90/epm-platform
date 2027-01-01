@@ -16,7 +16,7 @@ export interface MspLink { predecessorUid: string; successorUid: string; type: "
 export interface MspProject { name: string | null; startDate: Date | null; finishDate: Date | null; minutesPerDay: number; tasks: MspTask[]; links: MspLink[]; warnings: string[] }
 
 /** Every later view of the plan works through all of these. */
-export const MSPDI_LIMITS = { tasks: 5_000, links: 20_000, assignments: 20_000, resourcesPerTask: 20 };
+export const MSPDI_LIMITS = { tasks: 5_000, links: 20_000, assignments: 20_000, resourcesPerTask: 20, tags: 600_000 };
 
 export class MspdiError extends Error {}
 
@@ -36,6 +36,9 @@ const bool = (v: unknown) => v === 1 || v === "1" || v === true || v === "true";
 export function parseMspdi(xml: string): MspProject {
   if (xml.length > 20 * 1024 * 1024) throw new MspdiError("File too large (max 20 MB)");
   if (/<!DOCTYPE|<!ENTITY/i.test(xml.slice(0, 4096))) throw new MspdiError("DTDs and entities are not allowed in project XML");
+  // The parser builds an object for every element, so they are counted before it starts
+  let tags = 0;
+  for (let at = xml.indexOf("<"); at >= 0; at = xml.indexOf("<", at + 1)) if (++tags > MSPDI_LIMITS.tags) throw new MspdiError("The file has too much detail to import. In MS Project, save a copy without time-phased data and try again.");
   const doc = new XMLParser({ ignoreAttributes: true, parseTagValue: false, trimValues: true, processEntities: false }).parse(xml);
   const p = doc?.Project;
   if (!p || !p.Tasks) throw new MspdiError("Not a Microsoft Project XML file: missing <Project><Tasks>. In MS Project use File → Save As → XML Format (*.xml).");

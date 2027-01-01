@@ -6,7 +6,7 @@ import { requirePermission, type Ctx } from "../auth";
 import { audit, auditMany } from "../audit";
 import { nextFree } from "../unique";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
-import { isoDate } from "../validation";
+import { currencyCode, isoDate } from "../validation";
 import { assertProjectContributor, loadProject } from "./access";
 import { bootstrapWorkspace } from "./bootstrap";
 import { placeStatus } from "../calc/board-columns";
@@ -18,7 +18,7 @@ const day = isoDate.transform((v) => new Date(v + "T00:00:00Z"));
 
 export const workspaceSchema = z.object({
   name: z.string().trim().min(2).max(80), description: z.string().max(500).optional(),
-  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Use a 3-letter currency code such as EGP").default("EGP"),
+  currency: currencyCode.default("EGP"),
   timezone: z.string().max(60).default("Africa/Cairo").refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }, "Unknown time zone"),
 });
 /** Super users can open a new, empty workspace. They become its Head of PMO; nobody else is a member yet. */

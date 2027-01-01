@@ -1,3 +1,4 @@
+import { byName } from "../by-name";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import type { Ctx } from "../auth";
@@ -88,7 +89,7 @@ export async function issueStats(ctx: Ctx, projectIds?: string[]) {
   const byStatus = Object.values(byStatusRaw.reduce<Record<string, { name: string; value: number; color: string; order: number }>>((a, r) => {
     const s = sMap.get(r.statusId); if (!s) return a;
     a[s.name] ??= { name: s.name, value: 0, color: s.color, order: s.sortOrder }; a[s.name].value += r._count; return a;
-  }, {})).sort((a, b) => a.order - b.order);
+  }, byName())).sort((a, b) => a.order - b.order);
   const tMap = new Map(types.map((t) => [t.id, t]));
   const days = [...Array(30)].map((_, i) => new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10));
   const trend = days.map((d) => ({

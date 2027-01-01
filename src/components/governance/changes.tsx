@@ -25,7 +25,7 @@ export function ChangeList({ data, canCreate, canManage, canApprove }: { data: a
           <span className="ms-auto text-xs muted">{tr("by {0} · {1}", data.users[c.requesterId], tr.date(c.createdAt))}</span></div>
         {c.description && <p className="text-sm mt-2">{c.description}</p>}
         <div className="grid md:grid-cols-4 gap-3 mt-3 text-sm">
-          <div><div className="text-xs muted">{tr("Schedule impact")}</div>{tr("{0} days", c.scheduleImpactDays)}</div><div><div className="text-xs muted">{tr("Financial impact")}</div>{tr.money(c.financialImpact, data.project.currency)}</div>
+          <div><div className="text-xs muted">{tr("Schedule impact")}</div>{tr("{0} days", c.scheduleImpactDays)}</div><div><div className="text-xs muted">{tr("Financial impact")}</div>{c.financialImpact === null ? "—" : tr.money(c.financialImpact, data.project.currency)}</div>
           <div><div className="text-xs muted">{tr("Resource impact")}</div>{c.resourceImpact || "—"}</div><div><div className="text-xs muted">{tr("Risk impact")}</div>{c.riskImpact || "—"}</div>
         </div>
         {c.justification && <p className="text-xs muted mt-2">{tr("Justification: {0}", c.justification)}</p>}

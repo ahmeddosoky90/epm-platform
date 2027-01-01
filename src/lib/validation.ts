@@ -16,6 +16,9 @@ export function isRealDate(v: string): boolean {
 /** YYYY-MM-DD that exists in the calendar. */
 export const isoDate = z.string().refine(isRealDate, "Enter a real date (YYYY-MM-DD)");
 
+/** Anything else makes the browser and the server fail when they format an amount. */
+export const currencyCode = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Use a 3-letter currency code such as EGP");
+
 /** Largest amount accepted from users. Columns are Decimal(18,2), so this leaves room for currency conversion and totals. */
 export const MAX_AMOUNT = 999_999_999_999.99;
 const AMOUNT_TEXT = "Use a number with up to 2 decimals";

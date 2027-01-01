@@ -247,6 +247,7 @@ export const transitionIssue = async (ctx: Ctx, idOrKey: string, input: Transiti
 /** The same transition for several issues, in the order given: an issue may wait for a blocker that an earlier one in the list closes. */
 export async function transitionIssues(ctx: Ctx, idsOrKeys: string[], input: TransitionInput): Promise<IssueResult[]> {
   requirePermission(ctx, "issue:transition");
+  if (input.comment) requirePermission(ctx, "issue:comment");
   const targets = await loadEditable(ctx, idsOrKeys, "Issue is deleted");
   const issues = [...new Map(targets.flatMap((t) => (t instanceof AppError ? [] : [[t.id, t] as const]))).values()];
   if (!issues.length) return targets.map((t) => ({ error: t as AppError }));
@@ -407,9 +408,12 @@ export async function moveIssue(ctx: Ctx, idOrKey: string, targetProject: string
   if (dest.id === issue.projectId) throw badRequest("Issue is already in that project");
   const destWf = await ensureWorkflow(dest.id);
   const curStatus = await prisma.workflowStatus.findUniqueOrThrow({ where: { id: issue.statusId } });
-  const mapped = await prisma.workflowStatus.findFirst({ where: { workflowId: destWf, name: curStatus.name } })
-    ?? await prisma.workflowStatus.findFirstOrThrow({ where: { workflowId: destWf, isInitial: true } });
-  const destStatuses = await prisma.workflowStatus.findMany({ where: { workflowId: destWf }, orderBy: { sortOrder: "asc" } });
+  // With another workflow, a status that its rules protect (approval, roles) cannot be entered by moving; the issue starts over there
+  const destRules = destWf === curStatus.workflowId ? [] : await prisma.workflowTransition.findMany({ where: { workflowId: destWf } });
+  const guarded = new Set(destRules.filter((t) => t.allowedRoles.length || (t.conditions as { requireApproval?: boolean } | null)?.requireApproval).map((t) => t.toStatusId));
+  const initial = await prisma.workflowStatus.findFirstOrThrow({ where: { workflowId: destWf, isInitial: true } });
+  const destStatuses = (await prisma.workflowStatus.findMany({ where: { workflowId: destWf }, orderBy: { sortOrder: "asc" } })).filter((s) => !guarded.has(s.id));
+  const mapped = destStatuses.find((s) => s.name === curStatus.name) ?? initial;
   return prisma.$transaction(async (tx) => {
     // Subtasks (and an epic's stories) move with their parent and stay under it. Top down, in number order, so the new numbers follow the old ones
     const tree = await tx.$queryRaw<{ id: string; key: string; name: string; category: string }[]>`

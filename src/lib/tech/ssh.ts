@@ -27,11 +27,15 @@ export function connectSsh(c: TechConn, timeoutMs = 15_000): Promise<{ client: C
       },
     };
     client.once("ready", async () => {
-      const firstUse = !c.hostKeySha256;
-      if (firstUse) await prisma.techConnection.update({ where: { id: c.id }, data: { hostKeySha256: fingerprint } });
-      resolve({ client, fingerprint, firstUse });
+      try {
+        const firstUse = !c.hostKeySha256;
+        // Pins only if nobody pinned another key or moved the connection while this one was being opened
+        if (firstUse && !(await prisma.techConnection.updateMany({ where: { id: c.id, host: c.host, port: c.port, OR: [{ hostKeySha256: null }, { hostKeySha256: fingerprint }] }, data: { hostKeySha256: fingerprint } })).count) throw new HostKeyMismatch("The connection was changed while it was being opened. Try again.");
+        resolve({ client, fingerprint, firstUse });
+      } catch (e) { client.end(); reject(e); }
     });
-    client.once("error", (e) => reject(mismatch ? new HostKeyMismatch(`Host key changed (now SHA256:${fingerprint}). If the server was rebuilt, an administrator must reset the pinned key.`) : e));
+    // Stays attached: a server can cause more errors after the first one, and an error nobody listens to ends the process
+    client.on("error", (e) => reject(mismatch ? new HostKeyMismatch(`Host key changed (now SHA256:${fingerprint}). If the server was rebuilt, an administrator must reset the pinned key.`) : e));
     client.connect(cfg);
   });
 }

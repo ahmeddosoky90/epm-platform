@@ -5,6 +5,8 @@ ALTER TABLE "User" DROP COLUMN "isActive";
 
 -- The workspace that created an account manages its sign-in (password links, unlocking, name). For existing accounts that is the first one they joined.
 ALTER TABLE "User" ADD COLUMN "homeWorkspaceId" TEXT;
+ALTER TABLE "User" ADD COLUMN "emailVerifiedAt" TIMESTAMP(3);
+ALTER TABLE "PasswordResetToken" ADD COLUMN "shown" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "User" ADD CONSTRAINT "User_homeWorkspaceId_fkey" FOREIGN KEY ("homeWorkspaceId") REFERENCES "Workspace"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 CREATE INDEX "User_homeWorkspaceId_idx" ON "User"("homeWorkspaceId");
 UPDATE "User" u SET "homeWorkspaceId" = (SELECT m."workspaceId" FROM "WorkspaceMember" m WHERE m."userId" = u."id" ORDER BY m."createdAt", m."id" LIMIT 1);

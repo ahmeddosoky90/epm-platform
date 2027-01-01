@@ -70,6 +70,7 @@ export async function updateResource(ctx: Ctx, id: string, b: Partial<z.infer<ty
   requirePermission(ctx, "resource:manage");
   const before = await loadResource(ctx, id);
   if (b.departmentId && !(await prisma.department.findFirst({ where: { id: b.departmentId, workspaceId: ctx.workspaceId } }))) throw badRequest("Unknown department");
+  if (b.userId && !(await prisma.workspaceMember.findFirst({ where: { userId: b.userId, workspaceId: ctx.workspaceId } }))) throw badRequest("User is not a workspace member");
   const touchesRate = b.hourlyRate !== undefined || b.dailyRate !== undefined;
   if (touchesRate) requirePermission(ctx, "finance:edit");
   const r = await prisma.resource.update({ where: { id }, data: b });
@@ -95,7 +96,7 @@ export async function addAllocation(ctx: Ctx, resourceId: string, a: z.infer<typ
 export async function removeAllocation(ctx: Ctx, resourceId: string, allocationId: string) {
   requirePermission(ctx, "resource:manage");
   await loadResource(ctx, resourceId);
-  const a = await prisma.resourceAllocation.findFirst({ where: { id: allocationId, resourceId } });
+  const a = await prisma.resourceAllocation.findFirst({ where: { id: allocationId, resourceId, project: { AND: [projectScope(ctx), { archivedAt: null }] } } });
   if (!a) throw notFound("Allocation not found");
   await prisma.resourceAllocation.delete({ where: { id: a.id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "resource.deallocated", entityType: "Resource", entityId: resourceId, before: { projectId: a.projectId, percent: a.percent }, ip: ctx.ip });

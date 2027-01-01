@@ -28,8 +28,9 @@ export async function loadProject(ctx: Ctx, idOrKey: string, opts: { write?: boo
   return p;
 }
 
+/** Being named as the manager is not enough: someone whose role became read-only keeps the title but no longer changes the project. */
 export function canManageProject(ctx: Ctx, p: { managerId: string | null }) {
-  return can(ctx, "project:edit_all") || p.managerId === ctx.user.id;
+  return can(ctx, "project:edit_all") || (p.managerId === ctx.user.id && (["project:create", "plan:edit", "issue:edit"] as const).some((r) => can(ctx, r)));
 }
 
 /** The project as it may leave the server: without its budget, unless the caller may see finances or runs the project. */
@@ -39,6 +40,10 @@ export function visibleProject<T extends { managerId: string | null; approvedBud
   return rest;
 }
 export const canSeeBudget = (ctx: Ctx, p: { managerId: string | null }) => can(ctx, "finance:view") || canManageProject(ctx, p);
+
+/** What a change request costs is a financial figure too. The person who asked and whoever has to decide see it. */
+export const visibleChange = <T extends { requesterId: string; financialImpact: unknown; approvals: { approverId: string | null }[] }>(ctx: Ctx, p: { managerId: string | null }, c: T) =>
+  (canSeeBudget(ctx, p) || c.requesterId === ctx.user.id || c.approvals.some((a) => a.approverId === ctx.user.id) ? c : { ...c, financialImpact: null });
 
 /** Can the caller do delivery work (issues, documents, requirements) in this project? Never in an archived one. */
 export async function assertProjectContributor(ctx: Ctx, projectId: string) {

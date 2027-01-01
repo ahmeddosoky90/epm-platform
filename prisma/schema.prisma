@@ -65,6 +65,7 @@ model User {
   notificationPrefs Json   @default("{}") // { muted: [kind], email: boolean }
   locale         String    @default("en")
   isPlatformAdmin Boolean  @default(false)
+  emailVerifiedAt DateTime? // the owner of the address set the password through a link that only their mailbox received
   homeWorkspaceId String?  // the workspace that created the account; only its administrators manage the sign-in
   homeWorkspace  Workspace? @relation("HomeWorkspace", fields: [homeWorkspaceId], references: [id], onDelete: SetNull)
   failedLogins   Int       @default(0)
@@ -118,6 +119,7 @@ model PasswordResetToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   usedAt    DateTime?
+  shown     Boolean  @default(false) // an administrator saw the link because it could not be emailed
   createdAt DateTime @default(now())
 }
 

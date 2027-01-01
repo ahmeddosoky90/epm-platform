@@ -11,8 +11,11 @@ import { parseCsv } from "@/lib/csv";
 import { exportResponse } from "@/lib/export";
 import { MSPDI_LIMITS, parseMspdi } from "@/lib/msproject/mspdi";
 import { createGate } from "@/lib/password-hash";
+import { byName } from "@/lib/by-name";
+import { readForm } from "@/lib/http";
+import { connectSsh } from "@/lib/tech/ssh";
 import { isPublicAddress } from "@/lib/services/mail";
-import { isRealDate } from "@/lib/validation";
+import { currencyCode, isRealDate } from "@/lib/validation";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -84,4 +87,38 @@ it("stops large request bodies before they are collected", async () => {
   expect(await post(2_000_000, form)).toBe(413);
   expect(await post(2_000_000, { ...form, cookie: "epm_session=x" })).toBe(200);
   server.close();
+});
+
+it("totals under a typed name never touch other objects", () => {
+  const totals = byName<{ value: number }>();
+  for (const name of ["__proto__", "constructor", "Software"]) { totals[name] ??= { value: 0 }; totals[name].value += 5; }
+  expect(Object.values(totals)).toHaveLength(3);
+  expect(({} as { value?: number }).value).toBeUndefined();
+});
+
+it("accepts only currency codes that can be formatted", () => {
+  expect(currencyCode.parse("egp")).toBe("EGP");
+  for (const bad of ["12$", "E P", "EURO", ""]) expect(currencyCode.safeParse(bad).success).toBe(false);
+});
+
+describe("upload bodies", () => {
+  const post = (type: string, body: string) => readForm(new Request("http://x/", { method: "POST", headers: { "content-type": type }, body }));
+  const part = '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n';
+  it("reads a normal form", async () => { expect((await post("multipart/form-data; boundary=b", part + "--b--\r\n")).get("a")).toBe("1"); });
+  it("refuses thousands of parts, other content types and a second boundary", async () => {
+    await expect(post("multipart/form-data; boundary=b", part.repeat(1000) + "--b--\r\n")).rejects.toThrow();
+    await expect(post("application/x-www-form-urlencoded", "a&a&a")).rejects.toThrow();
+    await expect(post("multipart/form-data; boundary=zzz; boundary=b", part + "--b--\r\n")).rejects.toThrow();
+  });
+  it("counts the elements of a project file before parsing it", () => { expect(() => parseMspdi("<Project>" + "<a/>".repeat(MSPDI_LIMITS.tags) + "</Project>")).toThrow(/too much detail/); });
+});
+
+it("an SSH server that breaks the protocol and the connection only fails that connection", async () => {
+  const server = net.createServer((s) => { s.on("error", () => {}); s.write("SSH-2.0-x\r\n"); s.write(Buffer.alloc(64, 0xff)); setTimeout(() => s.resetAndDestroy(), 50); }).listen(0);
+  await once(server, "listening");
+  const unhandled = vi.fn(); process.on("uncaughtException", unhandled);
+  await expect(connectSsh({ id: "x", host: "127.0.0.1", port: (server.address() as net.AddressInfo).port, username: "u", authType: "PASSWORD", secretEnc: null, hostKeySha256: null }, 2000)).rejects.toThrow();
+  await new Promise((r) => setTimeout(r, 150));
+  process.off("uncaughtException", unhandled); server.close();
+  expect(unhandled).not.toHaveBeenCalled();
 });

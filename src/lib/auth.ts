@@ -151,8 +151,12 @@ export async function login(email: string, password: string): Promise<{ mfaRequi
   if (!ok) { await registerFailure(user.id, member?.workspaceId, "auth.login_failed", ip); throw generic; }
   if (!member?.isActive) throw new AppError(403, "INACTIVE", "This account has been deactivated");
   // With MFA the failure counter is only cleared once the code is right; otherwise the password step would reset it for a code guesser.
-  await prisma.user.update({ where: { id: user.id }, data: user.mfaEnabled ? { lockedUntil: null } : { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
-  await createSession(user.id, member.workspaceId, user.mfaEnabled);
+  // The password check can wait in a queue, so the account is looked at again: a lock set meanwhile stays, and a changed password or a new second factor counts.
+  const unchanged = { id: user.id, passwordHash: user.passwordHash, mfaEnabled: user.mfaEnabled };
+  const open = await prisma.user.updateMany({ where: { ...unchanged, OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }] }, data: user.mfaEnabled ? { lockedUntil: null } : { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  if (!open.count) throw generic;
+  const token = await createSession(user.id, member.workspaceId, user.mfaEnabled);
+  if (!(await prisma.user.count({ where: unchanged }))) { await prisma.session.deleteMany({ where: { id: sha256(token) } }); throw generic; }
   await setLanguageCookie(user.locale);
   await audit({ workspaceId: member.workspaceId, userId: user.id, eventType: user.mfaEnabled ? "auth.password_ok_mfa_pending" : "auth.login", entityType: "User", entityId: user.id, ip });
   return { mfaRequired: user.mfaEnabled };

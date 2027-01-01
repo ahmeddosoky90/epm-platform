@@ -7,7 +7,7 @@ import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/client";
 import { useT } from "@/components/i18n";
 
-type M = { id: string; roleId: string; isActive: boolean; managed: boolean; user: { id: string; email: string; name: string; jobTitle: string | null; lockedUntil: string | null; lastLoginAt: string | null; mfaEnabled: boolean }; role: { id: string; name: string } };
+type M = { id: string; roleId: string; isActive: boolean; managed: boolean; user: { id: string; email: string; name: string; jobTitle: string | null; lockedUntil: string | null; lastLoginAt: string | null; mfaEnabled: boolean | null }; role: { id: string; name: string } };
 type Invite = { link: string | null; emailed: boolean };
 
 export function UsersAdmin({ members, roles, departments, me }: { members: M[]; roles: { id: string; name: string }[]; departments: { id: string; name: string }[]; me: string }) {
@@ -27,8 +27,8 @@ export function UsersAdmin({ members, roles, departments, me }: { members: M[]; 
           <td><div className="font-medium">{m.user.name}</div><div className="text-[11px] muted">{m.user.email}{m.user.jobTitle ? ` · ${m.user.jobTitle}` : ""}</div></td>
           <td>{self ? <span className="text-sm">{tr(m.role.name)}</span> : <select className="input !h-8 !w-auto text-xs" value={m.roleId} onChange={(e) => patch(m.user.id, { roleId: e.target.value }, tr("Role changed. The user's sessions were signed out."))} aria-label={tr("Role for {0}", m.user.name)}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}</td>
           <td className="text-xs">{!m.isActive ? tr("Deactivated") : locked ? <span style={{ color: "#ff3b30" }}>{tr("Locked")}</span> : tr("Active")}</td>
-          <td className="text-xs">{m.user.lastLoginAt ? new Date(m.user.lastLoginAt).toLocaleString("en-GB") : tr("Never")}</td>
-          <td className="text-xs">{m.user.mfaEnabled ? tr("On") : tr("Off")}</td>
+          <td className="text-xs">{!m.managed ? "—" : m.user.lastLoginAt ? new Date(m.user.lastLoginAt).toLocaleString("en-GB") : tr("Never")}</td>
+          <td className="text-xs">{!m.managed ? "—" : m.user.mfaEnabled ? tr("On") : tr("Off")}</td>
           <td><div className="flex gap-1 justify-end">
             {locked && m.managed && <button className="btn-secondary btn-sm" onClick={() => patch(m.user.id, { unlock: true }, tr("Unlocked"))}>{tr("Unlock")}</button>}
             {m.isActive && m.managed && <button className="btn-secondary btn-sm" onClick={() => patch(m.user.id, { resetLink: true }, tr("Password link issued"))}>{tr("Reset password")}</button>}

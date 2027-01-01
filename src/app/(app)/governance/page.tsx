@@ -1,3 +1,4 @@
+import { byName } from "@/lib/by-name";
 import Link from "next/link";
 import { pageCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -15,7 +16,7 @@ export default async function GovernancePage() {
   const g = await governanceCompliance(ctx);
   const members = (await prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId }, include: { user: { select: { id: true, name: true } } } })).map((m) => m.user);
   const mine = g.actionable.filter((a) => canDecide(ctx, a, (a.gate?.project ?? a.changeRequest?.project)!));
-  const stageCounts = Object.values(g.projects.reduce<Record<string, { name: string; value: number }>>((acc, p) => { const n = p.lifecycleStage?.name ?? "—"; acc[n] ??= { name: n, value: 0 }; acc[n].value++; return acc; }, {}));
+  const stageCounts = Object.values(g.projects.reduce<Record<string, { name: string; value: number }>>((acc, p) => { const n = p.lifecycleStage?.name ?? "—"; acc[n] ??= { name: n, value: 0 }; acc[n].value++; return acc; }, byName()));
   const kinds = Object.entries(g.exceptions.reduce<Record<string, number>>((a, e) => { a[e.kind] = (a[e.kind] ?? 0) + 1; return a; }, {})).map(([name, value]) => ({ name, value }));
   return (
     <>

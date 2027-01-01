@@ -52,7 +52,7 @@ async function currentAccess(t: NonNullable<ReturnType<typeof consumeTicket>>) {
     prisma.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: t.workspaceId, userId: t.userId } }, include: { role: true } }),
     prisma.techConnection.findFirst({ where: { id: t.connectionId, workspaceId: t.workspaceId } }),
   ]);
-  if (!session || !member?.isActive || !conn || !hasPermission(session.user.isPlatformAdmin ? ["*"] : member.role.permissions, "tech:access")) return null;
+  if (!session || !member?.isActive || !conn || `${conn.host}:${conn.port}` !== t.target || !hasPermission(session.user.isPlatformAdmin ? ["*"] : member.role.permissions, "tech:access")) return null;
   return { user: session.user, conn };
 }
 
@@ -65,7 +65,7 @@ async function authorise(ws: WebSocket, req: IncomingMessage, ticketId: string, 
   const { user, conn } = access;
   // An open session ends soon after the person is signed out or loses the right, and when the connection is removed or moved
   const recheck = setInterval(() => {
-    currentAccess(t).then((a) => { if (!a || a.conn.host !== conn.host || a.conn.port !== conn.port) ws.close(4403, "Access ended"); })
+    currentAccess(t).then((a) => { if (!a) ws.close(4403, "Access ended"); })
       .catch((e) => log.warn("tech.recheck_failed", { connectionId: conn.id }, e));
   }, RECHECK_MS);
   ws.once("close", () => clearInterval(recheck));
