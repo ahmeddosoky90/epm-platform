@@ -126,7 +126,7 @@ describe("CSV import", () => {
     const check = await importIssues(head, projectId, file, "a.csv", false);
     expect([check.valid, check.created.length, check.warnings.length]).toEqual([1, 0, 1]);
     const done = await importIssues(head, projectId, file, "a.csv", true);
-    const i = await prisma.issue.findUniqueOrThrow({ where: { key: done.created[0] } });
+    const i = await prisma.issue.findFirstOrThrow({ where: { projectId, key: done.created[0] } });
     expect([i.summary, i.priority, i.assigneeId, i.dueDate?.toISOString().slice(0, 10), i.labels]).toEqual(["تجربة استيراد", "Critical", pm.user.id, "2027-03-31", ["a", "b"]]);
     expect(await code(importIssues(auditor, projectId, file, "a.csv", true))).toBe(403);
   });

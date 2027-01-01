@@ -5,7 +5,7 @@ import { can, requirePermission, type Ctx } from "../auth";
 import { audit, auditMany } from "../audit";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
 import { evaluateTransition, wouldCreateCycle, type TransitionRule } from "../calc/workflow";
-import { assertProjectContributor, contributorRefusals, loadIssue, loadIssues, loadProject } from "./access";
+import { assertProjectContributor, contributorRefusals, loadIssue, loadIssues, loadProject, projectScope } from "./access";
 import { notify, notifyMany, resolveMentions } from "./notify";
 import { isoDate, patchOf } from "../validation";
 import { checkCustomFields, loadFieldRules } from "./custom-fields";
@@ -168,7 +168,7 @@ export async function createIssues(ctx: Ctx, projectIdOrKey: string, inputs: Iss
     const planned = created.flatMap((c) => (c.sprintId ? [{ sprintId: c.sprintId, issueId: c.id, kind: "ADDED", points: c.storyPoints }] : []));
     if (planned.length) await tx.sprintIssueEvent.createMany({ data: planned });
     await auditMany(created.map((c) => ({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.created", entityType: "Issue", entityId: c.id, after: { key: c.key, summary: c.summary }, ip: ctx.ip })), tx);
-    await notifyMany(created.map((c) => ({ userIds: [c.assigneeId], excludeUserId: ctx.user.id, kind: "assigned", title: `${c.key} was assigned to you`, body: c.summary, link: `/issues/${c.key}`, dedupeKey: `assign:${c.id}:${c.assigneeId}:0` })), tx);
+    await notifyMany(created.map((c) => ({ userIds: [c.assigneeId], projectId: c.projectId, excludeUserId: ctx.user.id, kind: "assigned", title: `${c.key} was assigned to you`, body: c.summary, link: `/issues/${c.key}`, dedupeKey: `assign:${c.id}:${c.assigneeId}:0` })), tx);
     return created;
   }, { timeout: 30000 });
 }
@@ -221,7 +221,7 @@ export async function updateIssues(ctx: Ctx, idsOrKeys: string[], patch: IssuePa
       if (assigned.length) {
         // The count makes the key new each time, so someone who gets an issue back is told again
         const times = new Map((await tx.issueHistory.groupBy({ by: ["issueId"], where: { issueId: { in: assigned.map((t) => t.issue.id) }, field: "assigneeId" }, _count: true })).map((h) => [h.issueId, h._count]));
-        await notifyMany(assigned.map(({ issue: { id } }) => { const u = updated.get(id)!; return { userIds: [u.assigneeId], excludeUserId: ctx.user.id, kind: "assigned", title: `${u.key} was assigned to you`, body: u.summary, link: `/issues/${u.key}`, dedupeKey: `assign:${id}:${u.assigneeId}:${times.get(id) ?? 0}` }; }), tx);
+        await notifyMany(assigned.map(({ issue: { id } }) => { const u = updated.get(id)!; return { userIds: [u.assigneeId], projectId: u.projectId, excludeUserId: ctx.user.id, kind: "assigned", title: `${u.key} was assigned to you`, body: u.summary, link: `/issues/${u.key}`, dedupeKey: `assign:${id}:${u.assigneeId}:${times.get(id) ?? 0}` }; }), tx);
       }
     }
     return targets.map((t): IssueResult => { const p = t instanceof AppError ? t : plans.get(t.id)!; return p instanceof AppError ? { error: p } : { issue: updated.get(p.issue.id)! }; });
@@ -257,9 +257,9 @@ export async function transitionIssues(ctx: Ctx, idsOrKeys: string[], input: Tra
     // "X blocks this" and "this depends on X" mean the same: X has to be finished first
     prisma.issueLink.findMany({ where: { OR: [{ targetId: inList, type: "BLOCKS", source: { deletedAt: null } }, { sourceId: inList, type: "DEPENDS_ON", target: { deletedAt: null } }] },
       select: { type: true, sourceId: true, targetId: true, source: { select: { status: { select: { category: true } } } }, target: { select: { status: { select: { category: true } } } } } }),
-    prisma.issueHistory.findMany({ where: { issueId: inList, field: "review", toValue: "APPROVED" }, select: { issueId: true }, distinct: ["issueId"] }),
+    prisma.issueHistory.findMany({ where: { issueId: inList, field: "review" }, select: { issueId: true, toValue: true }, distinct: ["issueId"], orderBy: [{ issueId: "asc" }, { createdAt: "desc" }] }),
   ]);
-  const statusOf = new Map(statuses.map((s) => [s.id, s])), approved = new Set(approvals.map((a) => a.issueId));
+  const statusOf = new Map(statuses.map((s) => [s.id, s])), approved = new Set(approvals.filter((a) => a.toValue === "APPROVED").map((a) => a.issueId)); // the latest review counts
   const transitions = await prisma.workflowTransition.findMany({ where: { workflowId: { in: [...new Set(statuses.map((s) => s.workflowId))] } }, include: { toStatus: true } });
   const blockers = new Map<string, { id: string; done: boolean }[]>();
   for (const l of links) {
@@ -294,6 +294,9 @@ export async function transitionIssues(ctx: Ctx, idsOrKeys: string[], input: Tra
     for (const m of moves) { const k = JSON.stringify(m.data), g = groups.get(k) ?? { data: m.data, ids: [] }; g.ids.push(m.issue.id); groups.set(k, g); }
     for (const g of groups.values()) for (const u of await tx.issue.updateManyAndReturn({ where: { id: { in: g.ids } }, data: g.data })) updated.set(u.id, u);
     await tx.issueHistory.createMany({ data: moves.map((m) => ({ issueId: m.issue.id, userId: ctx.user.id, field: "status", fromValue: m.from.name, toValue: m.t.toStatus.name })) });
+    // Work that starts again needs a new review
+    const reopened = moves.filter((m) => m.from.category === "DONE" && m.t.toStatus.category !== "DONE" && approved.has(m.issue.id));
+    if (reopened.length) await tx.issueHistory.createMany({ data: reopened.map((m) => ({ issueId: m.issue.id, userId: ctx.user.id, field: "review", fromValue: "APPROVED", toValue: "REOPENED" })) });
     if (input.comment) await tx.issueComment.createMany({ data: moves.map((m) => ({ issueId: m.issue.id, authorId: ctx.user.id, body: input.comment! })) });
     const scope = moves.flatMap(({ issue, from, t }) => {
       const was = from.category === "DONE", is = t.toStatus.category === "DONE";
@@ -303,15 +306,15 @@ export async function transitionIssues(ctx: Ctx, idsOrKeys: string[], input: Tra
     await auditMany(moves.map((m) => ({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.transitioned", entityType: "Issue", entityId: m.issue.id, before: { status: m.from.name }, after: { status: m.t.toStatus.name, transition: m.t.name }, ip: ctx.ip })), tx);
     const loud = moves.filter((m) => m.post.notifyWatchers !== false);
     const watchers = loud.length ? await tx.issueWatcher.findMany({ where: { issueId: { in: loud.map((m) => m.issue.id) } }, select: { issueId: true, userId: true } }) : [];
-    await notifyMany(loud.map(({ issue, t }) => ({ userIds: [...watchers.filter((w) => w.issueId === issue.id).map((w) => w.userId), issue.assigneeId, issue.reporterId], excludeUserId: ctx.user.id, kind: "status", title: `${issue.key} moved to ${t.toStatus.name}`, body: issue.summary, link: `/issues/${issue.key}` })), tx);
+    await notifyMany(loud.map(({ issue, t }) => ({ userIds: [...watchers.filter((w) => w.issueId === issue.id).map((w) => w.userId), issue.assigneeId, issue.reporterId], projectId: issue.projectId, excludeUserId: ctx.user.id, kind: "status", title: `${issue.key} moved to ${t.toStatus.name}`, body: issue.summary, link: `/issues/${issue.key}` })), tx);
     const blocked = new Map(moves.filter((m) => m.t.toStatus.name === "Blocked").map((m) => [m.issue.id, m.issue]));
     if (blocked.size) {
       // dependent issues get notified their dependency is blocked
-      const first = { in: [...blocked.keys()] }, who = { select: { id: true, assigneeId: true, key: true } };
+      const first = { in: [...blocked.keys()] }, who = { select: { id: true, assigneeId: true, key: true, projectId: true } };
       const waiting = await tx.issueLink.findMany({ where: { OR: [{ sourceId: first, type: "BLOCKS" }, { targetId: first, type: "DEPENDS_ON" }] }, include: { source: who, target: who } });
       await notifyMany(waiting.map((l) => {
         const [by, d] = l.type === "BLOCKS" ? [blocked.get(l.sourceId)!, l.target] : [blocked.get(l.targetId)!, l.source];
-        return { userIds: [d.assigneeId], kind: "dependency_blocked", title: `Dependency ${by.key} is blocked`, body: `${d.key} depends on it`, link: `/issues/${by.key}`, dedupeKey: `blocked:${by.id}:${d.id}:${Date.now() / 86400000 | 0}` };
+        return { userIds: [d.assigneeId], projectId: by.projectId, kind: "dependency_blocked", title: `Dependency ${by.key} is blocked`, body: `${d.key} depends on it`, link: `/issues/${by.key}`, dedupeKey: `blocked:${by.id}:${d.id}:${Date.now() / 86400000 | 0}` };
       }), tx);
     }
   }, { timeout: 30000 });
@@ -332,9 +335,9 @@ export async function addComment(ctx: Ctx, idOrKey: string, text: string) {
   return prisma.$transaction(async (tx) => {
     const c = await tx.issueComment.create({ data: { issueId: issue.id, authorId: ctx.user.id, body: text } });
     await tx.issueHistory.create({ data: { issueId: issue.id, userId: ctx.user.id, field: "comment", toValue: text.slice(0, 120) } });
-    await notify({ userIds: mentioned, excludeUserId: ctx.user.id, kind: "mention", title: `${ctx.user.name} mentioned you on ${issue.key}`, body: text.slice(0, 200), link: `/issues/${issue.key}`, dedupeKey: `mention:${c.id}` }, tx);
+    await notify({ userIds: mentioned, projectId: issue.projectId, excludeUserId: ctx.user.id, kind: "mention", title: `${ctx.user.name} mentioned you on ${issue.key}`, body: text.slice(0, 200), link: `/issues/${issue.key}`, dedupeKey: `mention:${c.id}` }, tx);
     const watchers = await tx.issueWatcher.findMany({ where: { issueId: issue.id } });
-    await notify({ userIds: [...watchers.map((w) => w.userId), issue.assigneeId].filter((u) => u && !mentioned.includes(u)), excludeUserId: ctx.user.id, kind: "comment", title: `New comment on ${issue.key}`, body: text.slice(0, 200), link: `/issues/${issue.key}`, dedupeKey: `comment:${c.id}` }, tx);
+    await notify({ userIds: [...watchers.map((w) => w.userId), issue.assigneeId].filter((u) => u && !mentioned.includes(u)), projectId: issue.projectId, excludeUserId: ctx.user.id, kind: "comment", title: `New comment on ${issue.key}`, body: text.slice(0, 200), link: `/issues/${issue.key}`, dedupeKey: `comment:${c.id}` }, tx);
     return c;
   });
 }
@@ -466,6 +469,7 @@ export async function deleteComment(ctx: Ctx, idOrKey: string, commentId: string
 
 export async function getIssueDetail(ctx: Ctx, idOrKey: string) {
   const base = await loadIssue(ctx, idOrKey);
+  const visible = { deletedAt: null, project: projectScope(ctx) };
   const issue = await prisma.issue.findUniqueOrThrow({
     where: { id: base.id },
     include: {
@@ -479,8 +483,8 @@ export async function getIssueDetail(ctx: Ctx, idOrKey: string) {
       workLogs: { include: { user: { select: { name: true } } }, orderBy: { workDate: "desc" } },
       attachments: { orderBy: { createdAt: "desc" } },
       watchers: { include: { user: { select: { id: true, name: true } } } },
-      linksOut: { include: { target: { select: { id: true, key: true, summary: true, status: true } } } },
-      linksIn: { include: { source: { select: { id: true, key: true, summary: true, status: true } } } },
+      linksOut: { where: { target: visible }, include: { target: { select: { id: true, key: true, summary: true, status: true } } } },
+      linksIn: { where: { source: visible }, include: { source: { select: { id: true, key: true, summary: true, status: true } } } },
     },
   });
   const userIds = [...new Set(issue.history.map((h) => h.userId))];
@@ -499,7 +503,9 @@ export async function toggleWatch(ctx: Ctx, idOrKey: string) {
 
 export async function recordReview(ctx: Ctx, idOrKey: string, decision: "APPROVED" | "CHANGES_REQUESTED") {
   const issue = await loadIssue(ctx, idOrKey);
-  if (issue.assigneeId === ctx.user.id && !ctx.permissions.includes("*")) throw forbidden("The assignee cannot review their own work");
+  // Anyone the work was ever assigned to counts, or they could hand it over, approve and take it back
+  const own = issue.assigneeId === ctx.user.id || (await prisma.issueHistory.count({ where: { issueId: issue.id, field: "assigneeId", OR: [{ fromValue: ctx.user.id }, { toValue: ctx.user.id }] } })) > 0;
+  if (own && !ctx.permissions.includes("*")) throw forbidden("The assignee cannot review their own work");
   if (!can(ctx, "issue:transition")) throw forbidden();
   await assertProjectContributor(ctx, issue.projectId);
   await prisma.issueHistory.create({ data: { issueId: issue.id, userId: ctx.user.id, field: "review", toValue: decision } });

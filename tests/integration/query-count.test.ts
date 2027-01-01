@@ -41,6 +41,8 @@ async function newProject(extra: object = {}) {
   const key = `QC${keyOf(seq++)}`;
   const p = await createProject(head, { name: `Query count ${key}`, key, methodology: "HYBRID", priority: "Medium", startDate: null, plannedEndDate: null, ...extra });
   projectIds.push(p.id);
+  // Only people who can open the project are notified about it
+  await prisma.projectMember.createMany({ data: members.map((userId) => ({ projectId: p.id, userId })), skipDuplicates: true });
   return p;
 }
 /** Rows inserted directly, so preparing a case does not depend on the code under test. */

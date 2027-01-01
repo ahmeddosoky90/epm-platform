@@ -29,3 +29,7 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+-- Two workspaces may both have a project ABC, so both have an issue ABC-1
+DROP INDEX "Issue_key_key";
+CREATE INDEX "Issue_key_idx" ON "Issue"("key");

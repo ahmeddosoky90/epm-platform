@@ -528,7 +528,7 @@ model Issue {
   sprintEvents SprintIssueEvent[]
 
   @@unique([projectId, number])
-  @@unique([key])
+  @@index([key])  // unique within a workspace only, because project keys are
   @@index([projectId, statusId])
   @@index([assigneeId])
   @@index([sprintId])

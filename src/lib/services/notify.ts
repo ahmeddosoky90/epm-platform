@@ -1,10 +1,13 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
+import { hasPermission } from "../rbac/permissions";
 import { wants } from "../notification-prefs";
 import { sendMail, mailConfigured } from "../integrations/mail";
 
 type Tx = Prisma.TransactionClient | typeof prisma;
-export interface NotifyInput { userIds: (string | null | undefined)[]; kind: string; title: string; body?: string; link?: string; dedupeKey?: string; excludeUserId?: string }
+export interface NotifyInput { userIds: (string | null | undefined)[]; kind: string; title: string; body?: string; link?: string; dedupeKey?: string; excludeUserId?: string;
+  /** The project the text comes from. People who can no longer open it get nothing. */
+  projectId?: string }
 
 /**
  * In-app notifications with de-duplication (unique userId+dedupeKey). If email is configured, a copy is sent as well
@@ -20,7 +23,14 @@ export async function notifyMany(list: NotifyInput[], tx: Tx = prisma) {
     out = out.filter(({ n, userId }) => { if (!n.dedupeKey) return true; const k = id(userId, n.dedupeKey); return !seen.has(k) && !!seen.add(k); });
   }
   if (!out.length) return;
-  const users = new Map((await tx.user.findMany({ where: { id: { in: [...new Set(out.map((o) => o.userId))] } }, select: { id: true, email: true, notificationPrefs: true, memberships: { where: { isActive: true }, select: { id: true }, take: 1 } } })).map((u) => [u.id, u]));
+  const users = new Map((await tx.user.findMany({ where: { id: { in: [...new Set(out.map((o) => o.userId))] } }, select: { id: true, email: true, notificationPrefs: true, memberships: { where: { isActive: true }, select: { workspaceId: true, role: { select: { permissions: true } } } } } })).map((u) => [u.id, u]));
+  const about = [...new Set(out.flatMap((o) => o.n.projectId ?? []))];
+  const projects = new Map((about.length ? await tx.project.findMany({ where: { id: { in: about } }, select: { id: true, workspaceId: true, managerId: true, members: { where: { userId: { in: [...users.keys()] } }, select: { userId: true } } } }) : []).map((p) => [p.id, { ...p, team: new Set([p.managerId, ...p.members.map((m) => m.userId)]) }]));
+  out = out.filter(({ n, userId }) => {
+    if (!n.projectId) return true;
+    const p = projects.get(n.projectId), role = users.get(userId)?.memberships.find((m) => m.workspaceId === p?.workspaceId)?.role;
+    return !!p && !!role && (p.team.has(userId) || hasPermission(role.permissions, "project:view_all"));
+  });
   const inApp = out.filter((o) => wants(users.get(o.userId)?.notificationPrefs, o.n.kind, "app"));
   if (inApp.length) await tx.notification.createMany({
     data: inApp.map(({ n, userId }) => ({ userId, kind: n.kind, title: n.title, body: n.body, link: n.link, dedupeKey: n.dedupeKey ?? null })),
