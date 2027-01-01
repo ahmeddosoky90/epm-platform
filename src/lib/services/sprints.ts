@@ -60,12 +60,9 @@ export async function completeSprint(ctx: Ctx, id: string, moveTo: string | null
   const issues = await prisma.issue.findMany({ where: { sprintId: id, deletedAt: null }, include: { status: true } });
   const done = issues.filter((i) => i.status.category === "DONE"), open = issues.filter((i) => i.status.category !== "DONE");
   return prisma.$transaction(async (tx) => {
-    for (const i of open) {
-      await tx.issue.update({ where: { id: i.id }, data: { sprintId: moveTo } });
-      await tx.sprintIssueEvent.create({ data: { sprintId: id, issueId: i.id, kind: "REMOVED", points: i.storyPoints } });
-      if (moveTo) await tx.sprintIssueEvent.create({ data: { sprintId: moveTo, issueId: i.id, kind: "ADDED", points: i.storyPoints } });
-      await tx.issueHistory.create({ data: { issueId: i.id, userId: ctx.user.id, field: "sprintId", fromValue: s.name, toValue: moveTo ? "next sprint" : "backlog" } });
-    }
+    await tx.issue.updateMany({ where: { id: { in: open.map((i) => i.id) } }, data: { sprintId: moveTo } });
+    await tx.sprintIssueEvent.createMany({ data: open.flatMap((i) => [{ sprintId: id, issueId: i.id, kind: "REMOVED", points: i.storyPoints }, ...(moveTo ? [{ sprintId: moveTo, issueId: i.id, kind: "ADDED", points: i.storyPoints }] : [])]) });
+    await tx.issueHistory.createMany({ data: open.map((i) => ({ issueId: i.id, userId: ctx.user.id, field: "sprintId", fromValue: s.name, toValue: moveTo ? "next sprint" : "backlog" })) });
     const completedPoints = sum(done.map((i) => i.storyPoints));
     const u = await tx.sprint.update({ where: { id }, data: { state: cancel ? "CANCELLED" : "CLOSED", completedAt: new Date(), completedPoints } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: cancel ? "sprint.cancelled" : "sprint.completed", entityType: "Sprint", entityId: id, after: { done: done.length, carriedOver: open.length, completedPoints: completedPoints.toString() }, ip: ctx.ip }, tx);

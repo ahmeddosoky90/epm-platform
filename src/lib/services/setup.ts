@@ -1,8 +1,10 @@
+import { randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
 import { requirePermission, type Ctx } from "../auth";
-import { audit } from "../audit";
+import { audit, auditMany } from "../audit";
+import { nextFree } from "../unique";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { isoDate } from "../validation";
 import { assertProjectContributor, loadProject } from "./access";
@@ -25,12 +27,12 @@ export async function createWorkspace(ctx: Ctx, b: z.infer<typeof workspaceSchem
   const base = b.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "workspace";
   return prisma.$transaction(async (tx) => {
     if (await tx.workspace.findFirst({ where: { name: { equals: b.name, mode: "insensitive" }, members: { some: { userId: ctx.user.id } } } })) throw conflict("You already have a workspace with that name");
-    let slug = base; for (let n = 2; await tx.workspace.findUnique({ where: { slug } }); n++) slug = `${base}-${n}`;
+    const slug = nextFree((await tx.workspace.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } })).map((w) => w.slug), (n) => (n === 1 ? base : `${base}-${n}`));
     const ws = await tx.workspace.create({ data: { ...b, slug } });
     await bootstrapWorkspace(tx, ws.id);
     const role = await tx.role.findFirstOrThrow({ where: { workspaceId: ws.id, key: "HEAD_OF_PMO" } });
     await tx.workspaceMember.create({ data: { workspaceId: ws.id, userId: ctx.user.id, roleId: role.id } });
-    for (const workspaceId of [ws.id, ctx.workspaceId]) await audit({ workspaceId, userId: ctx.user.id, eventType: "workspace.created", entityType: "Workspace", entityId: ws.id, after: { name: ws.name, currency: ws.currency, timezone: ws.timezone }, ip: ctx.ip }, tx);
+    await auditMany([ws.id, ctx.workspaceId].map((workspaceId) => ({ workspaceId, userId: ctx.user.id, eventType: "workspace.created", entityType: "Workspace", entityId: ws.id, after: { name: ws.name, currency: ws.currency, timezone: ws.timezone }, ip: ctx.ip })), tx);
     return { id: ws.id, name: ws.name };
   }, { timeout: 30000 });
 }
@@ -48,8 +50,8 @@ export async function createWorkflow(ctx: Ctx, b: z.infer<typeof workflowCreateS
     const statuses = src?.statuses ?? [
       { id: "todo", name: "To Do", category: "TODO", color: "#8e8e93", isInitial: true }, { id: "doing", name: "In Progress", category: "IN_PROGRESS", color: "#0a84ff", isInitial: false }, { id: "done", name: "Done", category: "DONE", color: "#34c759", isInitial: false },
     ];
-    const ids = new Map<string, string>();
-    for (const [i, s] of statuses.entries()) ids.set(s.id, (await tx.workflowStatus.create({ data: { workflowId: wf.id, name: s.name, category: s.category, color: s.color, isInitial: s.isInitial, sortOrder: i } })).id);
+    const ids = new Map(statuses.map((s) => [s.id, randomUUID() as string]));
+    await tx.workflowStatus.createMany({ data: statuses.map((s, i) => ({ id: ids.get(s.id)!, workflowId: wf.id, name: s.name, category: s.category, color: s.color, isInitial: s.isInitial, sortOrder: i })) });
     const transitions = src
       ? src.transitions.map((t) => ({ name: t.name, fromStatusId: t.fromStatusId ? ids.get(t.fromStatusId)! : null, toStatusId: ids.get(t.toStatusId)!, allowedRoles: t.allowedRoles, requiredFields: t.requiredFields, conditions: t.conditions ?? {}, postFunctions: t.postFunctions ?? {} }))
       : [["Start", "todo", "doing"], ["Back to To Do", "doing", "todo"], ["Done", "doing", "done"], ["Reopen", "done", "todo"]].map(([name, f, t]) => ({ name, fromStatusId: ids.get(f)!, toStatusId: ids.get(t)!, allowedRoles: [], requiredFields: [], conditions: {}, postFunctions: name === "Done" ? { setResolution: "Done" } : name === "Reopen" ? { clearResolution: true } : {} }));
@@ -88,14 +90,14 @@ export async function assignWorkflow(ctx: Ctx, workflowId: string, projectId: st
       if (to) map.set(s.id, to.id);
       else if (used.some((u) => u.statusId === s.id)) throw badRequest(`"${wf.name}" has no status that matches "${s.name}". Add a status of the same category first.`);
     }
-    let moved = 0;
-    for (const u of used) if (map.get(u.statusId) !== u.statusId) moved += (await tx.issue.updateMany({ where: { projectId: project.id, statusId: u.statusId }, data: { statusId: map.get(u.statusId)! } })).count;
-    for (const b of boards) {
+    const steps = used.map((u) => ({ from: u.statusId, to: map.get(u.statusId)! })).filter((s) => s.from !== s.to);
+    const moved = steps.length ? await tx.$executeRaw`UPDATE "Issue" i SET "statusId" = s."to", "updatedAt" = ${new Date()} FROM unnest(${steps.map((s) => s.from)}::text[], ${steps.map((s) => s.to)}::text[]) AS s("from", "to") WHERE i."projectId" = ${project.id} AND i."statusId" = s."from"` : 0;
+    await setColumnStatuses(tx, boards.flatMap((b) => {
       const seen = new Set<string>();
       let cols = b.columns.map((c) => ({ id: c.id, statusIds: [...new Set(c.statusIds.map((s) => map.get(s)).filter((s): s is string => !!s))].filter((s) => !seen.has(s) && !!seen.add(s)) }));
       for (const s of wf.statuses) if (!seen.has(s.id)) cols = placeStatus(cols, s, wf.statuses);
-      for (const c of cols) await tx.boardColumn.update({ where: { id: c.id }, data: { statusIds: c.statusIds } });
-    }
+      return cols;
+    }));
     await tx.project.update({ where: { id: project.id }, data: { workflowId: wf.id } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "workflow.assigned", entityType: "Project", entityId: project.id, before: { workflowId: project.workflowId }, after: { workflowId: wf.id, workflow: wf.name, issuesMoved: moved }, ip: ctx.ip }, tx);
     return { moved };
@@ -106,8 +108,11 @@ export async function assignWorkflow(ctx: Ctx, workflowId: string, projectId: st
 export async function addStatusToBoards(tx: Tx, workflowId: string, status: { id: string; category: string }) {
   const statuses = await tx.workflowStatus.findMany({ where: { workflowId } });
   const boards = await tx.board.findMany({ where: { project: { workflowId } }, include: { columns: { orderBy: { sortOrder: "asc" } } } });
-  for (const b of boards) for (const [i, c] of placeStatus(b.columns, status, statuses).entries()) if (c.statusIds.length !== b.columns[i].statusIds.length) await tx.boardColumn.update({ where: { id: c.id }, data: { statusIds: c.statusIds } });
+  await setColumnStatuses(tx, boards.flatMap((b) => placeStatus(b.columns, status, statuses).filter((c, i) => c.statusIds.length !== b.columns[i].statusIds.length)));
 }
+
+const setColumnStatuses = (tx: Tx, cols: { id: string; statusIds: string[] }[]) =>
+  tx.$executeRaw`UPDATE "BoardColumn" c SET "statusIds" = r."statusIds" FROM jsonb_to_recordset(${JSON.stringify(cols.map((c) => ({ id: c.id, statusIds: c.statusIds })))}::jsonb) AS r("id" text, "statusIds" text[]) WHERE c."id" = r."id"`;
 
 // ─── Milestones ───────────────────────────────────────────────────────────
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { placeStatus } from "../calc/board-columns";
 import { SYSTEM_ROLES } from "../rbac/permissions";
@@ -47,44 +48,42 @@ export async function createDefaultWorkflow(tx: Tx, workspaceId: string) {
     ["In Review", "IN_PROGRESS", "#5e5ce6", false], ["Testing", "IN_PROGRESS", "#bf5af2", false], ["Done", "DONE", "#34c759", false],
     ["Blocked", "IN_PROGRESS", "#ff3b30", false], ["On Hold", "TODO", "#ff9f0a", false], ["Reopened", "TODO", "#ff9500", false], ["Cancelled", "DONE", "#636366", false],
   ] as const;
-  const s: Record<string, string> = {};
-  for (const [i, [name, category, color, isInitial]] of defs.entries()) {
-    s[name] = (await tx.workflowStatus.create({ data: { workflowId: wf.id, name, category, color, sortOrder: i, isInitial } })).id;
-  }
-  const T = (name: string, from: string | null, to: string, extra: Partial<Prisma.WorkflowTransitionUncheckedCreateInput> = {}) =>
-    tx.workflowTransition.create({ data: { workflowId: wf.id, name, fromStatusId: from ? s[from] : null, toStatusId: s[to], allowedRoles: [], requiredFields: [], ...extra } });
-  await T("Plan", "Open", "To Do");
-  await T("Start", "Open", "In Progress", { requiredFields: ["assigneeId"] });
-  await T("Start", "To Do", "In Progress", { requiredFields: ["assigneeId"] });
-  await T("Start", "Reopened", "In Progress", { requiredFields: ["assigneeId"] });
-  await T("Back to To Do", "In Progress", "To Do");
-  await T("Submit for review", "In Progress", "In Review");
-  await T("Send to testing", "In Review", "Testing");
-  await T("Request changes", "In Review", "In Progress");
-  await T("Fail testing", "Testing", "In Progress");
-  await T("Pass testing", "Testing", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } });
-  await T("Done", "In Review", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } });
-  await T("Done", "In Progress", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } });
-  await T("Done", "To Do", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } });
-  await T("Block", null, "Blocked");
-  await T("Unblock", "Blocked", "In Progress");
-  await T("Put on hold", null, "On Hold");
-  await T("Resume", "On Hold", "To Do");
-  await T("Reopen", "Done", "Reopened", { allowedRoles: ["HEAD_OF_PMO", "PROJECT_MANAGER", "PRODUCT_OWNER", "SCRUM_MASTER", "PMO_ADMIN"] });
-  await T("Cancel", null, "Cancelled", { allowedRoles: ["HEAD_OF_PMO", "PROJECT_MANAGER", "PRODUCT_OWNER", "PMO_ADMIN"], postFunctions: { setResolution: "Won't Do" } });
+  const s: Record<string, string> = Object.fromEntries(defs.map(([name]) => [name, randomUUID()]));
+  await tx.workflowStatus.createMany({ data: defs.map(([name, category, color, isInitial], i) => ({ id: s[name], workflowId: wf.id, name, category, color, sortOrder: i, isInitial })) });
+  const T = (name: string, from: string | null, to: string, extra: Partial<Prisma.WorkflowTransitionCreateManyInput> = {}) =>
+    ({ workflowId: wf.id, name, fromStatusId: from ? s[from] : null, toStatusId: s[to], allowedRoles: [], requiredFields: [], ...extra });
+  await tx.workflowTransition.createMany({ data: [
+    T("Plan", "Open", "To Do"),
+    T("Start", "Open", "In Progress", { requiredFields: ["assigneeId"] }),
+    T("Start", "To Do", "In Progress", { requiredFields: ["assigneeId"] }),
+    T("Start", "Reopened", "In Progress", { requiredFields: ["assigneeId"] }),
+    T("Back to To Do", "In Progress", "To Do"),
+    T("Submit for review", "In Progress", "In Review"),
+    T("Send to testing", "In Review", "Testing"),
+    T("Request changes", "In Review", "In Progress"),
+    T("Fail testing", "Testing", "In Progress"),
+    T("Pass testing", "Testing", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } }),
+    T("Done", "In Review", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } }),
+    T("Done", "In Progress", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } }),
+    T("Done", "To Do", "Done", { conditions: { noOpenBlockers: true }, postFunctions: { setResolution: "Done" } }),
+    T("Block", null, "Blocked"),
+    T("Unblock", "Blocked", "In Progress"),
+    T("Put on hold", null, "On Hold"),
+    T("Resume", "On Hold", "To Do"),
+    T("Reopen", "Done", "Reopened", { allowedRoles: ["HEAD_OF_PMO", "PROJECT_MANAGER", "PRODUCT_OWNER", "SCRUM_MASTER", "PMO_ADMIN"] }),
+    T("Cancel", null, "Cancelled", { allowedRoles: ["HEAD_OF_PMO", "PROJECT_MANAGER", "PRODUCT_OWNER", "PMO_ADMIN"], postFunctions: { setResolution: "Won't Do" } }),
+  ] });
   return { workflow: wf, statusIds: s };
 }
 
 /** Everything a new workspace needs to be usable. Idempotent per workspace creation call. */
 export async function bootstrapWorkspace(tx: Tx, workspaceId: string) {
-  for (const r of SYSTEM_ROLES) {
-    await tx.role.create({ data: { workspaceId, key: r.key, name: r.name, description: r.description, isSystem: true, permissions: r.permissions } });
-  }
-  const types: Record<string, string> = {};
-  for (const t of DEFAULT_ISSUE_TYPES) types[t.name] = (await tx.issueType.create({ data: { workspaceId, ...t, isSystem: true } })).id;
-  for (const [i, [name, requiresApproval]] of DEFAULT_LIFECYCLE.entries()) await tx.lifecycleStage.create({ data: { workspaceId, name, sortOrder: i, requiresApproval } });
-  for (const [i, g] of DEFAULT_GATES.entries()) await tx.governanceStageDef.create({ data: { workspaceId, sortOrder: i, ...g } });
-  for (const [i, [name, weight]] of DEFAULT_CRITERIA.entries()) await tx.priorityCriterion.create({ data: { workspaceId, name, weight, sortOrder: i } });
+  await tx.role.createMany({ data: SYSTEM_ROLES.map((r) => ({ workspaceId, key: r.key, name: r.name, description: r.description, isSystem: true, permissions: r.permissions })) });
+  const types: Record<string, string> = Object.fromEntries(DEFAULT_ISSUE_TYPES.map((t) => [t.name, randomUUID()]));
+  await tx.issueType.createMany({ data: DEFAULT_ISSUE_TYPES.map((t) => ({ id: types[t.name], workspaceId, ...t, isSystem: true })) });
+  await tx.lifecycleStage.createMany({ data: DEFAULT_LIFECYCLE.map(([name, requiresApproval], i) => ({ workspaceId, name, sortOrder: i, requiresApproval })) });
+  await tx.governanceStageDef.createMany({ data: DEFAULT_GATES.map((g, i) => ({ workspaceId, sortOrder: i, ...g })) });
+  await tx.priorityCriterion.createMany({ data: DEFAULT_CRITERIA.map(([name, weight], i) => ({ workspaceId, name, weight, sortOrder: i })) });
   const wf = await createDefaultWorkflow(tx, workspaceId);
   await tx.projectTemplate.create({ data: { workspaceId, name: "Hybrid Delivery Project", methodology: "HYBRID", description: "Stage-gated project with agile delivery",
     definition: { milestones: [{ name: "Charter approved", offsetDays: 14 }, { name: "Plan baselined", offsetDays: 45 }, { name: "MVP release", offsetDays: 150 }, { name: "Go-live", offsetDays: 300 }],
@@ -112,8 +111,7 @@ export async function createDefaultBoards(tx: Tx, projectId: string, workflowId:
   for (const s of st) cols = placeStatus(cols, s, st);
   if (columns.some((c) => !c.statusIds.length)) cols = st.map((s) => ({ name: s.name, statusIds: [s.id] }));
   const kinds = methodology === "WATERFALL" ? ["KANBAN"] : ["KANBAN", "SCRUM"];
-  for (const kind of kinds) {
-    await tx.board.create({ data: { projectId, kind, name: kind === "KANBAN" ? "Kanban board" : "Scrum board", columns: { create: cols.map((c, i) => ({ ...c, sortOrder: i })) } } });
-  }
+  const boards = kinds.map((kind) => ({ id: randomUUID(), projectId, kind, name: kind === "KANBAN" ? "Kanban board" : "Scrum board" }));
+  await tx.board.createMany({ data: boards });
+  await tx.boardColumn.createMany({ data: boards.flatMap((b) => cols.map((c, i) => ({ ...c, boardId: b.id, sortOrder: i }))) });
 }
-

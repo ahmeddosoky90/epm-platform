@@ -1,14 +1,14 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type Issue } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
 import { can, requirePermission, type Ctx } from "../auth";
-import { audit } from "../audit";
-import { badRequest, conflict, forbidden, notFound } from "../errors";
+import { audit, auditMany } from "../audit";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
 import { evaluateTransition, wouldCreateCycle, type TransitionRule } from "../calc/workflow";
-import { assertProjectContributor, loadIssue, loadProject } from "./access";
-import { notify, resolveMentions } from "./notify";
+import { assertProjectContributor, contributorRefusals, loadIssue, loadIssues, loadProject } from "./access";
+import { notify, notifyMany, resolveMentions } from "./notify";
 import { isoDate, patchOf } from "../validation";
-import { checkCustomFields } from "./custom-fields";
+import { checkCustomFields, loadFieldRules } from "./custom-fields";
 
 export const PRIORITIES = ["Blocker", "Critical", "High", "Medium", "Low"] as const;
 export const LINK_TYPES = ["BLOCKS", "RELATES", "DUPLICATES", "DEPENDS_ON"] as const;
@@ -50,53 +50,71 @@ const fmt = (v: unknown): string | null => {
   return String(v);
 };
 
-async function validateRefs(tx: Prisma.TransactionClient, projectId: string, workspaceId: string, d: Partial<z.infer<typeof issueUpdateSchema>>, selfId?: string) {
-  const self = selfId ? await tx.issue.findUniqueOrThrow({ where: { id: selfId }, select: { typeId: true, parentId: true, startDate: true, dueDate: true } }) : null;
+type IssuePatch = z.infer<typeof issueUpdateSchema>;
+type IssueInput = z.infer<typeof issueCreateSchema>;
+
+/** Loads everything that checkRefs looks at, once for any number of issues. `selves` are the issues that change; leave it out for new ones. */
+async function loadRefs(tx: Prisma.TransactionClient, workspaceId: string, inputs: Partial<IssuePatch>[], selves: Issue[] = []) {
+  const ids = (k: "assigneeId" | "sprintId" | "fixVersionId" | "parentId") => [...new Set(inputs.flatMap((d) => d[k] ?? []))];
+  const people = ids("assigneeId"), sprintIds = ids("sprintId"), versionIds = ids("fixVersionId"), newParents = ids("parentId");
+  const levels = inputs.some((d) => d.typeId || d.parentId), retyped = inputs.some((d) => d.typeId);
+  const parentIds = levels ? [...new Set([...newParents, ...selves.flatMap((s) => s.parentId ?? [])])] : [];
+  const types = levels ? await tx.issueType.findMany({ where: { workspaceId } }) : [];
+  const members = people.length ? await tx.workspaceMember.findMany({ where: { workspaceId, userId: { in: people }, user: { isActive: true } }, select: { userId: true } }) : [];
+  const parents = parentIds.length ? await tx.issue.findMany({ where: { id: { in: parentIds } }, include: { type: true } }) : [];
+  const children = retyped && selves.length ? await tx.issue.findMany({ where: { parentId: { in: selves.map((s) => s.id) }, deletedAt: null }, select: { key: true, parentId: true, type: { select: { level: true } } } }) : [];
+  const above = newParents.length && selves.length ? await tx.$queryRaw<{ id: string }[]>`
+    WITH RECURSIVE up AS (SELECT "id", "parentId" FROM "Issue" WHERE "id" = ANY(${newParents}) UNION SELECT i."id", i."parentId" FROM "Issue" i JOIN up ON i."id" = up."parentId") SELECT "id" FROM up` : [];
+  const sprints = sprintIds.length ? await tx.sprint.findMany({ where: { id: { in: sprintIds } } }) : [];
+  const versions = versionIds.length ? await tx.version.findMany({ where: { id: { in: versionIds } } }) : [];
+  return {
+    types: new Map(types.map((t) => [t.id, t])), members: new Set(members.map((m) => m.userId)), parents: new Map(parents.map((p) => [p.id, p])), children,
+    /** The new parent and everything above it. */
+    above: new Set(above.map((a) => a.id)), sprints: new Map(sprints.map((x) => [x.id, x])), versions: new Map(versions.map((v) => [v.id, v])),
+  };
+}
+
+function checkRefs(refs: Awaited<ReturnType<typeof loadRefs>>, projectId: string, d: Partial<IssuePatch>, self?: Issue) {
   if (d.startDate !== undefined || d.dueDate !== undefined) {
     const start = d.startDate !== undefined ? d.startDate : self?.startDate, due = d.dueDate !== undefined ? d.dueDate : self?.dueDate;
     if (start && due && due < start) throw badRequest("The due date is before the start date");
   }
+  if (d.typeId && !refs.types.has(d.typeId)) throw badRequest("Unknown issue type");
+  if (d.parentId) {
+    if (d.parentId === self?.id) throw badRequest("An issue cannot be its own parent");
+    const p = refs.parents.get(d.parentId);
+    if (!p || p.projectId !== projectId || p.deletedAt) throw badRequest("Parent issue must be in the same project");
+    if (self && refs.above.has(self.id)) throw badRequest("Parent change would create a hierarchy cycle");
+  }
   if (d.typeId || d.parentId) {
     // Epic (3) > story, task, bug (2) > subtask (1): a parent must be on the same level or above, and subtasks have no children
-    const typeId = d.typeId ?? self?.typeId, parentId = d.parentId !== undefined ? d.parentId : self?.parentId;
-    const type = typeId ? await tx.issueType.findUnique({ where: { id: typeId } }) : null;
-    const parent = parentId ? await tx.issue.findUnique({ where: { id: parentId }, include: { type: true } }) : null;
+    const type = refs.types.get(d.typeId ?? self?.typeId ?? ""), parentId = d.parentId !== undefined ? d.parentId : self?.parentId;
+    const parent = parentId ? refs.parents.get(parentId) : undefined;
     if (type && parent && (parent.type.level === 1 || parent.type.level < type.level)) throw badRequest(`A ${type.name} cannot be placed under a ${parent.type.name}`);
-    if (type && selfId && d.typeId) {
-      const child = await tx.issue.findFirst({ where: { parentId: selfId, deletedAt: null, ...(type.level === 1 ? {} : { type: { level: { gt: type.level } } }) }, include: { type: true } });
+    if (type && self && d.typeId) {
+      const child = refs.children.find((c) => c.parentId === self.id && (type.level === 1 || c.type.level > type.level));
       if (child) throw badRequest(`This issue has child issues (${child.key}), so it cannot become a ${type.name}`);
     }
   }
-  if (d.typeId) {
-    const t = await tx.issueType.findFirst({ where: { id: d.typeId, workspaceId } });
-    if (!t) throw badRequest("Unknown issue type");
-  }
-  if (d.assigneeId) {
-    const m = await tx.workspaceMember.findFirst({ where: { workspaceId, userId: d.assigneeId, user: { isActive: true } } });
-    if (!m) throw badRequest("Assignee is not an active member of this workspace");
-  }
-  if (d.parentId) {
-    if (d.parentId === selfId) throw badRequest("An issue cannot be its own parent");
-    const p = await tx.issue.findFirst({ where: { id: d.parentId, projectId, deletedAt: null }, include: { type: true } });
-    if (!p) throw badRequest("Parent issue must be in the same project");
-    if (selfId) {
-      // prevent hierarchy cycles
-      let cur: string | null = p.parentId;
-      while (cur) {
-        if (cur === selfId) throw badRequest("Parent change would create a hierarchy cycle");
-        cur = (await tx.issue.findUnique({ where: { id: cur }, select: { parentId: true } }))?.parentId ?? null;
-      }
-    }
-  }
+  if (d.assigneeId && !refs.members.has(d.assigneeId)) throw badRequest("Assignee is not an active member of this workspace");
   if (d.sprintId) {
-    const s = await tx.sprint.findFirst({ where: { id: d.sprintId, projectId } });
-    if (!s) throw badRequest("Sprint not found in this project");
+    const s = refs.sprints.get(d.sprintId);
+    if (s?.projectId !== projectId) throw badRequest("Sprint not found in this project");
     if (s.state === "CLOSED" || s.state === "CANCELLED") throw badRequest("Cannot add issues to a closed sprint");
   }
-  if (d.fixVersionId) {
-    const v = await tx.version.findFirst({ where: { id: d.fixVersionId, projectId } });
-    if (!v) throw badRequest("Version not found in this project");
-  }
+  if (d.fixVersionId && refs.versions.get(d.fixVersionId)?.projectId !== projectId) throw badRequest("Version not found in this project");
+}
+
+/** One entry per issue asked for, in the same order: the changed issue, or why it was refused. */
+export type IssueResult = { issue: Issue } | { error: AppError };
+const attempt = <T>(run: () => T): T | AppError => { try { return run(); } catch (e) { if (e instanceof AppError) return e; throw e; } };
+const single = ([r]: IssueResult[]) => { if ("error" in r) throw r.error; return r.issue; };
+
+/** Loads issues that are about to change. Those that are missing, deleted, archived or not the caller's to change come back as an error. */
+async function loadEditable(ctx: Ctx, idsOrKeys: string[], deleted: string): Promise<(Issue | AppError)[]> {
+  const issues = await loadIssues(ctx, idsOrKeys);
+  const refusals = await contributorRefusals(ctx, issues.flatMap((i) => i?.projectId ?? []));
+  return issues.map((i) => (!i ? notFound("Issue") : i.deletedAt ? forbidden(deleted) : refusals.get(i.projectId) ?? i));
 }
 
 async function ensureWorkflow(projectId: string) {
@@ -109,156 +127,197 @@ async function ensureWorkflow(projectId: string) {
 }
 
 /** Create an issue. Key = PROJECTKEY-n where n comes from an atomic, never-decremented counter. */
-export async function createIssue(ctx: Ctx, projectIdOrKey: string, input: z.infer<typeof issueCreateSchema>) {
+export const createIssue = async (ctx: Ctx, projectIdOrKey: string, input: IssueInput) => (await createIssues(ctx, projectIdOrKey, [input]))[0];
+
+/** Create several issues in one project. Either all of them are created or none. */
+export async function createIssues(ctx: Ctx, projectIdOrKey: string, inputs: IssueInput[]) {
   requirePermission(ctx, "issue:create");
   const project = await loadProject(ctx, projectIdOrKey);
-  if (project.archivedAt) throw forbidden("Project is archived and read-only");
   await assertProjectContributor(ctx, project.id);
   const workflowId = await ensureWorkflow(project.id);
   const initial = await prisma.workflowStatus.findFirst({ where: { workflowId, isInitial: true } })
     ?? await prisma.workflowStatus.findFirst({ where: { workflowId }, orderBy: { sortOrder: "asc" } });
   if (!initial) throw badRequest("Workflow has no statuses");
 
-  const issue = await prisma.$transaction(async (tx) => {
-    await validateRefs(tx, project.id, ctx.workspaceId, input);
-    const customFields = await checkCustomFields(tx, ctx.workspaceId, input.typeId, input.customFields ?? {}, "create");
-    const { issueCounter } = await tx.project.update({ where: { id: project.id }, data: { issueCounter: { increment: 1 } }, select: { issueCounter: true } });
-    const maxRank = await tx.issue.aggregate({ where: { projectId: project.id }, _max: { rank: true } });
-    const created = await tx.issue.create({
-      data: {
-        projectId: project.id, number: issueCounter, key: `${project.key}-${issueCounter}`,
-        summary: input.summary, description: input.description, typeId: input.typeId, statusId: initial.id,
-        priority: input.priority, assigneeId: input.assigneeId ?? null, reporterId: ctx.user.id,
-        parentId: input.parentId ?? null, sprintId: input.sprintId ?? null,
-        storyPoints: input.storyPoints ?? null, originalEstimateMin: input.originalEstimateMin ?? null,
-        remainingEstimateMin: input.originalEstimateMin ?? null,
-        dueDate: input.dueDate ?? null, startDate: input.startDate ?? null,
-        labels: input.labels ?? [], components: input.components ?? [],
-        severity: input.severity ?? null, isShowStopper: input.isShowStopper ?? false,
-        customFields,
-        rank: (maxRank._max.rank ?? 0) + 1000,
-        watchers: { create: [{ userId: ctx.user.id }] },
-      },
+  return prisma.$transaction(async (tx) => {
+    const refs = await loadRefs(tx, ctx.workspaceId, inputs), rules = await loadFieldRules(tx, ctx.workspaceId, inputs.map((i) => i.customFields ?? {}));
+    const checked = inputs.map((input) => { checkRefs(refs, project.id, input); return { input, customFields: checkCustomFields(rules, input.typeId, input.customFields ?? {}, "create") }; });
+    const { issueCounter } = await tx.project.update({ where: { id: project.id }, data: { issueCounter: { increment: inputs.length } }, select: { issueCounter: true } });
+    const maxRank = (await tx.issue.aggregate({ where: { projectId: project.id }, _max: { rank: true } }))._max.rank ?? 0;
+    const created = await tx.issue.createManyAndReturn({
+      data: checked.map(({ input, customFields }, i) => {
+        const number = issueCounter - inputs.length + 1 + i;
+        return {
+          projectId: project.id, number, key: `${project.key}-${number}`,
+          summary: input.summary, description: input.description, typeId: input.typeId, statusId: initial.id,
+          priority: input.priority, assigneeId: input.assigneeId ?? null, reporterId: ctx.user.id,
+          parentId: input.parentId ?? null, sprintId: input.sprintId ?? null,
+          storyPoints: input.storyPoints ?? null, originalEstimateMin: input.originalEstimateMin ?? null,
+          remainingEstimateMin: input.originalEstimateMin ?? null,
+          dueDate: input.dueDate ?? null, startDate: input.startDate ?? null,
+          labels: input.labels ?? [], components: input.components ?? [],
+          severity: input.severity ?? null, isShowStopper: input.isShowStopper ?? false,
+          customFields,
+          rank: maxRank + 1000 * (i + 1),
+        };
+      }),
     });
-    await tx.issueHistory.create({ data: { issueId: created.id, userId: ctx.user.id, field: "created", toValue: created.key } });
-    if (created.sprintId) await tx.sprintIssueEvent.create({ data: { sprintId: created.sprintId, issueId: created.id, kind: "ADDED", points: created.storyPoints } });
-    await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.created", entityType: "Issue", entityId: created.id, after: { key: created.key, summary: created.summary }, ip: ctx.ip }, tx);
-    if (created.assigneeId) await notify({ userIds: [created.assigneeId], excludeUserId: ctx.user.id, kind: "assigned", title: `${created.key} was assigned to you`, body: created.summary, link: `/issues/${created.key}`, dedupeKey: `assign:${created.id}:${created.assigneeId}:0` }, tx);
+    created.sort((a, b) => a.number - b.number);
+    await tx.issueWatcher.createMany({ data: created.map((c) => ({ issueId: c.id, userId: ctx.user.id })) });
+    await tx.issueHistory.createMany({ data: created.map((c) => ({ issueId: c.id, userId: ctx.user.id, field: "created", toValue: c.key })) });
+    const planned = created.flatMap((c) => (c.sprintId ? [{ sprintId: c.sprintId, issueId: c.id, kind: "ADDED", points: c.storyPoints }] : []));
+    if (planned.length) await tx.sprintIssueEvent.createMany({ data: planned });
+    await auditMany(created.map((c) => ({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.created", entityType: "Issue", entityId: c.id, after: { key: c.key, summary: c.summary }, ip: ctx.ip })), tx);
+    await notifyMany(created.map((c) => ({ userIds: [c.assigneeId], excludeUserId: ctx.user.id, kind: "assigned", title: `${c.key} was assigned to you`, body: c.summary, link: `/issues/${c.key}`, dedupeKey: `assign:${c.id}:${c.assigneeId}:0` })), tx);
     return created;
-  });
-  return issue;
+  }, { timeout: 30000 });
 }
 
-export async function updateIssue(ctx: Ctx, idOrKey: string, patch: z.infer<typeof issueUpdateSchema>) {
+export const updateIssue = async (ctx: Ctx, idOrKey: string, patch: IssuePatch) => single(await updateIssues(ctx, [idOrKey], patch));
+
+/** Applies one patch to several issues. Each issue is checked on its own, so one refusal does not stop the others. */
+export async function updateIssues(ctx: Ctx, idsOrKeys: string[], patch: IssuePatch): Promise<IssueResult[]> {
   requirePermission(ctx, "issue:edit");
-  const issue = await loadIssue(ctx, idOrKey);
-  if (issue.deletedAt) throw forbidden("Issue is deleted; restore it first");
-  const project = await prisma.project.findUniqueOrThrow({ where: { id: issue.projectId } });
-  if (project.archivedAt) throw forbidden("Project is archived and read-only");
-  await assertProjectContributor(ctx, issue.projectId);
+  const targets = await loadEditable(ctx, idsOrKeys, "Issue is deleted; restore it first");
+  const selves = [...new Map(targets.flatMap((t) => (t instanceof AppError ? [] : [[t.id, t] as const]))).values()];
+  if (!selves.length) return targets.map((t) => ({ error: t as AppError }));
 
   return prisma.$transaction(async (tx) => {
-    await validateRefs(tx, issue.projectId, ctx.workspaceId, patch, issue.id);
-    const data: Prisma.IssueUncheckedUpdateInput = {};
-    const changes: { field: string; from: string | null; to: string | null }[] = [];
-    for (const f of TRACKED) {
-      if (!(f in patch)) continue;
-      const next = (patch as Record<string, unknown>)[f];
-      if (next === undefined) continue;
-      const prev = (issue as Record<string, unknown>)[f];
-      if (fmt(prev) === fmt(next)) continue;
-      (data as Record<string, unknown>)[f] = next;
-      changes.push({ field: f, from: fmt(prev), to: fmt(next) });
+    const refs = await loadRefs(tx, ctx.workspaceId, [patch], selves), rules = patch.customFields ? await loadFieldRules(tx, ctx.workspaceId, [patch.customFields]) : null;
+    const plans = new Map(selves.map((issue) => [issue.id, attempt(() => {
+      checkRefs(refs, issue.projectId, patch, issue);
+      const changes = TRACKED.flatMap((f) => {
+        const next = (patch as Record<string, unknown>)[f], from = fmt((issue as Record<string, unknown>)[f]);
+        return next === undefined || from === fmt(next) ? [] : [{ field: f as string, from, to: fmt(next) }];
+      });
+      let customFields: Prisma.InputJsonObject | null = null;
+      if (patch.customFields && rules) {
+        const before = issue.customFields as Record<string, unknown>;
+        const next: Record<string, unknown> = customFields = checkCustomFields(rules, patch.typeId ?? issue.typeId, patch.customFields, "update", before);
+        for (const k of Object.keys(patch.customFields)) if (JSON.stringify(before[k] ?? null) !== JSON.stringify(next[k] ?? null)) changes.push({ field: k, from: fmt(before[k]), to: fmt(next[k]) });
+      }
+      return { issue, changes, customFields };
+    })]));
+    const todo = [...plans.values()].flatMap((p) => (p instanceof AppError || !p.changes.length ? [] : [p]));
+    const updated = new Map<string, Issue>(selves.map((i) => [i.id, i]));
+    if (todo.length) {
+      const own = todo.filter((t) => t.customFields).map((t) => ({ id: t.issue.id, customFields: t.customFields }));
+      if (own.length) await tx.$executeRaw`UPDATE "Issue" i SET "customFields" = r."customFields" FROM jsonb_to_recordset(${JSON.stringify(own)}::jsonb) AS r("id" text, "customFields" jsonb) WHERE i."id" = r."id"`;
+      // Only what really changes somewhere; for issues that already have a value, setting it again changes nothing
+      const changed = new Set(todo.flatMap((t) => t.changes.map((c) => c.field)));
+      const data = Object.fromEntries(TRACKED.filter((f) => changed.has(f)).map((f) => [f, (patch as Record<string, unknown>)[f]])) as Prisma.IssueUncheckedUpdateManyInput;
+      for (const u of await tx.issue.updateManyAndReturn({ where: { id: { in: todo.map((t) => t.issue.id) } }, data: { ...data, updatedAt: new Date() } })) updated.set(u.id, u);
+      await tx.issueHistory.createMany({ data: todo.flatMap((t) => t.changes.map((c) => ({ issueId: t.issue.id, userId: ctx.user.id, field: c.field, fromValue: c.from, toValue: c.to }))) });
+      // sprint scope change tracking
+      const scope = todo.flatMap(({ issue, changes }): Prisma.SprintIssueEventCreateManyInput[] => {
+        const u = updated.get(issue.id)!, has = (f: string) => changes.some((c) => c.field === f);
+        if (has("sprintId")) return [...(issue.sprintId ? [{ sprintId: issue.sprintId, issueId: issue.id, kind: "REMOVED", points: issue.storyPoints }] : []), ...(u.sprintId ? [{ sprintId: u.sprintId, issueId: issue.id, kind: "ADDED", points: u.storyPoints }] : [])];
+        const diff = has("storyPoints") ? Number(u.storyPoints ?? 0) - Number(issue.storyPoints ?? 0) : 0;
+        return u.sprintId && diff ? [{ sprintId: u.sprintId, issueId: issue.id, kind: diff > 0 ? "ADDED" : "REMOVED", points: Math.abs(diff) }] : [];
+      });
+      if (scope.length) await tx.sprintIssueEvent.createMany({ data: scope });
+      await auditMany(todo.map(({ issue, changes }) => ({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.updated", entityType: "Issue", entityId: issue.id, before: Object.fromEntries(changes.map((c) => [c.field, c.from])), after: Object.fromEntries(changes.map((c) => [c.field, c.to])), ip: ctx.ip })), tx);
+      const assigned = todo.filter((t) => patch.assigneeId && t.changes.some((c) => c.field === "assigneeId"));
+      if (assigned.length) {
+        // The count makes the key new each time, so someone who gets an issue back is told again
+        const times = new Map((await tx.issueHistory.groupBy({ by: ["issueId"], where: { issueId: { in: assigned.map((t) => t.issue.id) }, field: "assigneeId" }, _count: true })).map((h) => [h.issueId, h._count]));
+        await notifyMany(assigned.map(({ issue: { id } }) => { const u = updated.get(id)!; return { userIds: [u.assigneeId], excludeUserId: ctx.user.id, kind: "assigned", title: `${u.key} was assigned to you`, body: u.summary, link: `/issues/${u.key}`, dedupeKey: `assign:${id}:${u.assigneeId}:${times.get(id) ?? 0}` }; }), tx);
+      }
     }
-    if (patch.customFields) {
-      const before = issue.customFields as Record<string, unknown>;
-      const next = await checkCustomFields(tx, ctx.workspaceId, patch.typeId ?? issue.typeId, patch.customFields, "update", before);
-      for (const k of Object.keys(patch.customFields)) if (JSON.stringify(before[k] ?? null) !== JSON.stringify((next as Record<string, unknown>)[k] ?? null)) changes.push({ field: k, from: fmt(before[k]), to: fmt((next as Record<string, unknown>)[k]) });
-      data.customFields = next;
-    }
-    if (!changes.length) return issue;
-    const updated = await tx.issue.update({ where: { id: issue.id }, data });
-    if (changes.length) await tx.issueHistory.createMany({ data: changes.map((c) => ({ issueId: issue.id, userId: ctx.user.id, field: c.field, fromValue: c.from, toValue: c.to })) });
-    // sprint scope change tracking
-    if ("sprintId" in data) {
-      if (issue.sprintId) await tx.sprintIssueEvent.create({ data: { sprintId: issue.sprintId, issueId: issue.id, kind: "REMOVED", points: issue.storyPoints } });
-      if (updated.sprintId) await tx.sprintIssueEvent.create({ data: { sprintId: updated.sprintId, issueId: issue.id, kind: "ADDED", points: updated.storyPoints } });
-    } else if ("storyPoints" in data && updated.sprintId) {
-      const diff = Number(updated.storyPoints ?? 0) - Number(issue.storyPoints ?? 0);
-      if (diff) await tx.sprintIssueEvent.create({ data: { sprintId: updated.sprintId, issueId: issue.id, kind: diff > 0 ? "ADDED" : "REMOVED", points: Math.abs(diff) } });
-    }
-    await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.updated", entityType: "Issue", entityId: issue.id, before: Object.fromEntries(changes.map((c) => [c.field, c.from])), after: Object.fromEntries(changes.map((c) => [c.field, c.to])), ip: ctx.ip }, tx);
-    if ("assigneeId" in data && updated.assigneeId) {
-      const n = await tx.issueHistory.count({ where: { issueId: issue.id, field: "assigneeId" } });
-      await notify({ userIds: [updated.assigneeId], excludeUserId: ctx.user.id, kind: "assigned", title: `${updated.key} was assigned to you`, body: updated.summary, link: `/issues/${updated.key}`, dedupeKey: `assign:${issue.id}:${updated.assigneeId}:${n}` }, tx);
-    }
-    return updated;
-  });
+    return targets.map((t): IssueResult => { const p = t instanceof AppError ? t : plans.get(t.id)!; return p instanceof AppError ? { error: p } : { issue: updated.get(p.issue.id)! }; });
+  }, { timeout: 30000 });
 }
+
+/** Transitions that start from the given status, or from any status, and lead somewhere else. */
+const leadsOn = (t: { fromStatusId: string | null; toStatusId: string }, statusId: string) => (t.fromStatusId === statusId || t.fromStatusId === null) && t.toStatusId !== statusId;
 
 export async function availableTransitions(issueId: string) {
   const issue = await prisma.issue.findUniqueOrThrow({ where: { id: issueId }, include: { status: true } });
-  return prisma.workflowTransition.findMany({
-    where: { workflowId: issue.status.workflowId, OR: [{ fromStatusId: issue.statusId }, { fromStatusId: null }], NOT: { toStatusId: issue.statusId } },
-    include: { toStatus: true },
-  });
+  const all = await prisma.workflowTransition.findMany({ where: { workflowId: issue.status.workflowId }, include: { toStatus: true } });
+  return all.filter((t) => leadsOn(t, issue.statusId));
 }
 
+interface TransitionInput { transitionId?: string; toStatusId?: string; fields?: Record<string, unknown>; comment?: string }
 /**
  * Execute a workflow transition. Used by the issue page AND board drag-and-drop, so the
  * board can never bypass workflow rules.
  */
-export async function transitionIssue(ctx: Ctx, idOrKey: string, input: { transitionId?: string; toStatusId?: string; fields?: Record<string, unknown>; comment?: string }) {
-  requirePermission(ctx, "issue:transition");
-  const issue = await loadIssue(ctx, idOrKey);
-  if (issue.deletedAt) throw forbidden("Issue is deleted");
-  const project = await prisma.project.findUniqueOrThrow({ where: { id: issue.projectId } });
-  if (project.archivedAt) throw forbidden("Project is archived and read-only");
-  await assertProjectContributor(ctx, issue.projectId);
-  const options = await availableTransitions(issue.id);
-  const t = input.transitionId ? options.find((o) => o.id === input.transitionId) : options.find((o) => o.toStatusId === input.toStatusId);
-  if (!t) throw badRequest("No workflow transition leads to that status from the current status");
-  // "X blocks this" and "this depends on X" mean the same: X has to be finished first
-  const open = { deletedAt: null, status: { category: { not: "DONE" } } };
-  const openBlockers = await prisma.issueLink.count({
-    where: { OR: [{ targetId: issue.id, type: "BLOCKS", source: open }, { sourceId: issue.id, type: "DEPENDS_ON", target: open }] },
-  });
-  const approved = await prisma.issueHistory.count({ where: { issueId: issue.id, field: "review", toValue: "APPROVED" } }) > 0;
-  const rule: TransitionRule = { ...t, conditions: (t.conditions ?? {}) as TransitionRule["conditions"] };
-  const errs = evaluateTransition(issue as unknown as Record<string, unknown> & { statusId: string; assigneeId: string | null }, rule,
-    { userId: ctx.user.id, roleKey: ctx.roleKey, isSuper: ctx.permissions.includes("*") }, { openBlockers, approved, patch: input.fields });
-  if (errs.length) throw badRequest("Transition blocked by workflow rules", { reasons: errs });
+export const transitionIssue = async (ctx: Ctx, idOrKey: string, input: TransitionInput) => single(await transitionIssues(ctx, [idOrKey], input));
 
-  const post = (t.postFunctions ?? {}) as { setResolution?: string; clearResolution?: boolean; assignToReporter?: boolean; notifyWatchers?: boolean };
-  const fromStatus = await prisma.workflowStatus.findUniqueOrThrow({ where: { id: issue.statusId } });
-  return prisma.$transaction(async (tx) => {
-    const fieldPatch = (input.fields ?? {}) as Prisma.IssueUncheckedUpdateInput;
-    const data: Prisma.IssueUncheckedUpdateInput = { ...pickAllowed(fieldPatch), statusId: t.toStatusId };
-    if (t.toStatus.category === "DONE") { data.resolvedAt = new Date(); data.resolution = (fieldPatch.resolution as string) ?? post.setResolution ?? issue.resolution ?? "Done"; data.remainingEstimateMin = 0; }
-    if (fromStatus.category === "DONE" && t.toStatus.category !== "DONE") { data.resolvedAt = null; if (post.clearResolution !== false) data.resolution = null; }
+/** The same transition for several issues, in the order given: an issue may wait for a blocker that an earlier one in the list closes. */
+export async function transitionIssues(ctx: Ctx, idsOrKeys: string[], input: TransitionInput): Promise<IssueResult[]> {
+  requirePermission(ctx, "issue:transition");
+  const targets = await loadEditable(ctx, idsOrKeys, "Issue is deleted");
+  const issues = [...new Map(targets.flatMap((t) => (t instanceof AppError ? [] : [[t.id, t] as const]))).values()];
+  if (!issues.length) return targets.map((t) => ({ error: t as AppError }));
+  const ids = issues.map((i) => i.id), inList = { in: ids };
+  const [statuses, links, approvals] = await Promise.all([
+    prisma.workflowStatus.findMany({ where: { id: { in: [...new Set(issues.map((i) => i.statusId))] } } }),
+    // "X blocks this" and "this depends on X" mean the same: X has to be finished first
+    prisma.issueLink.findMany({ where: { OR: [{ targetId: inList, type: "BLOCKS", source: { deletedAt: null } }, { sourceId: inList, type: "DEPENDS_ON", target: { deletedAt: null } }] },
+      select: { type: true, sourceId: true, targetId: true, source: { select: { status: { select: { category: true } } } }, target: { select: { status: { select: { category: true } } } } } }),
+    prisma.issueHistory.findMany({ where: { issueId: inList, field: "review", toValue: "APPROVED" }, select: { issueId: true }, distinct: ["issueId"] }),
+  ]);
+  const statusOf = new Map(statuses.map((s) => [s.id, s])), approved = new Set(approvals.map((a) => a.issueId));
+  const transitions = await prisma.workflowTransition.findMany({ where: { workflowId: { in: [...new Set(statuses.map((s) => s.workflowId))] } }, include: { toStatus: true } });
+  const blockers = new Map<string, { id: string; done: boolean }[]>();
+  for (const l of links) {
+    const [waits, first, category] = l.type === "BLOCKS" ? [l.targetId, l.sourceId, l.source.status.category] : [l.sourceId, l.targetId, l.target.status.category];
+    blockers.set(waits, [...(blockers.get(waits) ?? []), { id: first, done: category === "DONE" }]);
+  }
+  const movedTo = new Map<string, string>(); // categories after the moves planned so far
+  const now = new Date(), fieldPatch = pickAllowed((input.fields ?? {}) as Prisma.IssueUncheckedUpdateManyInput);
+  const plans = new Map(issues.map((issue) => [issue.id, attempt(() => {
+    const from = statusOf.get(issue.statusId)!;
+    const options = transitions.filter((o) => o.workflowId === from.workflowId && leadsOn(o, issue.statusId));
+    const t = input.transitionId ? options.find((o) => o.id === input.transitionId) : options.find((o) => o.toStatusId === input.toStatusId);
+    if (!t) throw badRequest("No workflow transition leads to that status from the current status");
+    const openBlockers = (blockers.get(issue.id) ?? []).filter((b) => (movedTo.has(b.id) ? movedTo.get(b.id) !== "DONE" : !b.done)).length;
+    const rule: TransitionRule = { ...t, conditions: (t.conditions ?? {}) as TransitionRule["conditions"] };
+    const errs = evaluateTransition(issue as unknown as Record<string, unknown> & { statusId: string; assigneeId: string | null }, rule,
+      { userId: ctx.user.id, roleKey: ctx.roleKey, isSuper: ctx.permissions.includes("*") }, { openBlockers, approved: approved.has(issue.id), patch: input.fields });
+    if (errs.length) throw badRequest("Transition blocked by workflow rules", { reasons: errs });
+    const post = (t.postFunctions ?? {}) as { setResolution?: string; clearResolution?: boolean; assignToReporter?: boolean; notifyWatchers?: boolean };
+    const data: Prisma.IssueUncheckedUpdateManyInput = { ...fieldPatch, statusId: t.toStatusId };
+    if (t.toStatus.category === "DONE") { data.resolvedAt = now; data.resolution = (fieldPatch.resolution as string) ?? post.setResolution ?? issue.resolution ?? "Done"; data.remainingEstimateMin = 0; }
+    if (from.category === "DONE" && t.toStatus.category !== "DONE") { data.resolvedAt = null; if (post.clearResolution !== false) data.resolution = null; }
     if (post.assignToReporter) data.assigneeId = issue.reporterId;
-    const updated = await tx.issue.update({ where: { id: issue.id }, data });
-    await tx.issueHistory.create({ data: { issueId: issue.id, userId: ctx.user.id, field: "status", fromValue: fromStatus.name, toValue: t.toStatus.name } });
-    if (input.comment) await tx.issueComment.create({ data: { issueId: issue.id, authorId: ctx.user.id, body: input.comment } });
-    if (issue.sprintId) {
-      if (t.toStatus.category === "DONE" && fromStatus.category !== "DONE") await tx.sprintIssueEvent.create({ data: { sprintId: issue.sprintId, issueId: issue.id, kind: "COMPLETED", points: issue.storyPoints } });
-      if (fromStatus.category === "DONE" && t.toStatus.category !== "DONE") await tx.sprintIssueEvent.create({ data: { sprintId: issue.sprintId, issueId: issue.id, kind: "REOPENED", points: issue.storyPoints } });
-    }
-    await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.transitioned", entityType: "Issue", entityId: issue.id, before: { status: fromStatus.name }, after: { status: t.toStatus.name, transition: t.name }, ip: ctx.ip }, tx);
-    if (post.notifyWatchers !== false) {
-      const watchers = await tx.issueWatcher.findMany({ where: { issueId: issue.id }, select: { userId: true } });
-      await notify({ userIds: [...watchers.map((w) => w.userId), issue.assigneeId, issue.reporterId], excludeUserId: ctx.user.id, kind: "status", title: `${issue.key} moved to ${t.toStatus.name}`, body: issue.summary, link: `/issues/${issue.key}` }, tx);
-    }
-    if (t.toStatus.name === "Blocked") {
+    movedTo.set(issue.id, t.toStatus.category);
+    return { issue, from, t, post, data };
+  })]));
+  const moves = [...plans.values()].flatMap((p) => (p instanceof AppError ? [] : [p]));
+  const updated = new Map<string, Issue>();
+  if (moves.length) await prisma.$transaction(async (tx) => {
+    // One statement per distinct outcome (status, resolution, reporter), not per issue
+    const groups = new Map<string, { data: Prisma.IssueUncheckedUpdateManyInput; ids: string[] }>();
+    for (const m of moves) { const k = JSON.stringify(m.data), g = groups.get(k) ?? { data: m.data, ids: [] }; g.ids.push(m.issue.id); groups.set(k, g); }
+    for (const g of groups.values()) for (const u of await tx.issue.updateManyAndReturn({ where: { id: { in: g.ids } }, data: g.data })) updated.set(u.id, u);
+    await tx.issueHistory.createMany({ data: moves.map((m) => ({ issueId: m.issue.id, userId: ctx.user.id, field: "status", fromValue: m.from.name, toValue: m.t.toStatus.name })) });
+    if (input.comment) await tx.issueComment.createMany({ data: moves.map((m) => ({ issueId: m.issue.id, authorId: ctx.user.id, body: input.comment! })) });
+    const scope = moves.flatMap(({ issue, from, t }) => {
+      const was = from.category === "DONE", is = t.toStatus.category === "DONE";
+      return issue.sprintId && was !== is ? [{ sprintId: issue.sprintId, issueId: issue.id, kind: is ? "COMPLETED" : "REOPENED", points: issue.storyPoints }] : [];
+    });
+    if (scope.length) await tx.sprintIssueEvent.createMany({ data: scope });
+    await auditMany(moves.map((m) => ({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.transitioned", entityType: "Issue", entityId: m.issue.id, before: { status: m.from.name }, after: { status: m.t.toStatus.name, transition: m.t.name }, ip: ctx.ip })), tx);
+    const loud = moves.filter((m) => m.post.notifyWatchers !== false);
+    const watchers = loud.length ? await tx.issueWatcher.findMany({ where: { issueId: { in: loud.map((m) => m.issue.id) } }, select: { issueId: true, userId: true } }) : [];
+    await notifyMany(loud.map(({ issue, t }) => ({ userIds: [...watchers.filter((w) => w.issueId === issue.id).map((w) => w.userId), issue.assigneeId, issue.reporterId], excludeUserId: ctx.user.id, kind: "status", title: `${issue.key} moved to ${t.toStatus.name}`, body: issue.summary, link: `/issues/${issue.key}` })), tx);
+    const blocked = new Map(moves.filter((m) => m.t.toStatus.name === "Blocked").map((m) => [m.issue.id, m.issue]));
+    if (blocked.size) {
       // dependent issues get notified their dependency is blocked
-      const links = await tx.issueLink.findMany({ where: { OR: [{ sourceId: issue.id, type: "BLOCKS" }, { targetId: issue.id, type: "DEPENDS_ON" }] }, include: { source: { select: { id: true, assigneeId: true, key: true } }, target: { select: { id: true, assigneeId: true, key: true } } } });
-      for (const d of links.map((l) => (l.sourceId === issue.id ? l.target : l.source))) await notify({ userIds: [d.assigneeId], kind: "dependency_blocked", title: `Dependency ${issue.key} is blocked`, body: `${d.key} depends on it`, link: `/issues/${issue.key}`, dedupeKey: `blocked:${issue.id}:${d.id}:${Date.now() / 86400000 | 0}` }, tx);
+      const first = { in: [...blocked.keys()] }, who = { select: { id: true, assigneeId: true, key: true } };
+      const waiting = await tx.issueLink.findMany({ where: { OR: [{ sourceId: first, type: "BLOCKS" }, { targetId: first, type: "DEPENDS_ON" }] }, include: { source: who, target: who } });
+      await notifyMany(waiting.map((l) => {
+        const [by, d] = l.type === "BLOCKS" ? [blocked.get(l.sourceId)!, l.target] : [blocked.get(l.targetId)!, l.source];
+        return { userIds: [d.assigneeId], kind: "dependency_blocked", title: `Dependency ${by.key} is blocked`, body: `${d.key} depends on it`, link: `/issues/${by.key}`, dedupeKey: `blocked:${by.id}:${d.id}:${Date.now() / 86400000 | 0}` };
+      }), tx);
     }
-    return updated;
-  });
+  }, { timeout: 30000 });
+  return targets.map((t): IssueResult => { const p = t instanceof AppError ? t : plans.get(t.id)!; return p instanceof AppError ? { error: p } : { issue: updated.get(p.issue.id)! }; });
 }
 
-function pickAllowed(p: Prisma.IssueUncheckedUpdateInput) {
+function pickAllowed(p: Prisma.IssueUncheckedUpdateManyInput): Prisma.IssueUncheckedUpdateManyInput {
   const allowed = ["resolution", "assigneeId", "remainingEstimateMin", "fixVersionId"] as const;
   return Object.fromEntries(Object.entries(p).filter(([k]) => (allowed as readonly string[]).includes(k)));
 }
@@ -352,21 +411,26 @@ export async function moveIssue(ctx: Ctx, idOrKey: string, targetProject: string
     ?? await prisma.workflowStatus.findFirstOrThrow({ where: { workflowId: destWf, isInitial: true } });
   const destStatuses = await prisma.workflowStatus.findMany({ where: { workflowId: destWf }, orderBy: { sortOrder: "asc" } });
   return prisma.$transaction(async (tx) => {
-    // Subtasks (and an epic's stories) move with their parent and stay under it
-    const ids = [issue.id];
-    for (let level = [issue.id]; level.length;) { level = (await tx.issue.findMany({ where: { parentId: { in: level }, projectId: issue.projectId }, orderBy: { number: "asc" }, select: { id: true } })).map((c) => c.id).filter((c) => !ids.includes(c)); ids.push(...level); }
-    let moved = issue;
-    for (const id of ids) {
-      const cur = await tx.issue.findUniqueOrThrow({ where: { id }, include: { status: true } });
-      const status = id === issue.id ? mapped : destStatuses.find((s) => s.name === cur.status.name) ?? destStatuses.find((s) => s.category === cur.status.category) ?? mapped;
-      const { issueCounter } = await tx.project.update({ where: { id: dest.id }, data: { issueCounter: { increment: 1 } }, select: { issueCounter: true } });
-      // The old key would be lost from the unique index; keep a tombstone record via history + audit.
-      const u = await tx.issue.update({ where: { id }, data: { projectId: dest.id, number: issueCounter, key: `${dest.key}-${issueCounter}`, statusId: status.id, sprintId: null, fixVersionId: null, ...(id === issue.id ? { parentId: null } : {}) } });
-      await tx.issueHistory.create({ data: { issueId: id, userId: ctx.user.id, field: "moved", fromValue: cur.key, toValue: u.key } });
-      await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.moved", entityType: "Issue", entityId: id, before: { key: cur.key }, after: { key: u.key }, ip: ctx.ip }, tx);
-      if (id === issue.id) moved = u;
-    }
-    return { ...moved, movedCount: ids.length };
+    // Subtasks (and an epic's stories) move with their parent and stay under it. Top down, in number order, so the new numbers follow the old ones
+    const tree = await tx.$queryRaw<{ id: string; key: string; name: string; category: string }[]>`
+      WITH RECURSIVE down AS (
+        SELECT "id", 0 AS depth FROM "Issue" WHERE "id" = ${issue.id}
+        UNION ALL SELECT c."id", d.depth + 1 FROM "Issue" c JOIN down d ON c."parentId" = d."id" WHERE c."projectId" = ${issue.projectId}
+      ) CYCLE "id" SET looped USING path
+      SELECT i."id", i."key", s."name", s."category" FROM down d JOIN "Issue" i ON i."id" = d."id" JOIN "WorkflowStatus" s ON s."id" = i."statusId" WHERE NOT d.looped ORDER BY d.depth, i."number"`;
+    const { issueCounter } = await tx.project.update({ where: { id: dest.id }, data: { issueCounter: { increment: tree.length } }, select: { issueCounter: true } });
+    const moves = tree.map((cur, i) => {
+      const status = cur.id === issue.id ? mapped : destStatuses.find((s) => s.name === cur.name) ?? destStatuses.find((s) => s.category === cur.category) ?? mapped;
+      const number = issueCounter - tree.length + 1 + i;
+      return { id: cur.id, from: cur.key, number, key: `${dest.key}-${number}`, statusId: status.id };
+    });
+    // The old key would be lost from the unique index; keep a tombstone record via history + audit.
+    await tx.$executeRaw`UPDATE "Issue" i SET "projectId" = ${dest.id}, "number" = m."number", "key" = m."key", "statusId" = m."statusId", "sprintId" = NULL, "fixVersionId" = NULL,
+      "parentId" = CASE WHEN i."id" = ${issue.id} THEN NULL ELSE i."parentId" END, "updatedAt" = ${new Date()}
+      FROM jsonb_to_recordset(${JSON.stringify(moves)}::jsonb) AS m("id" text, "number" int, "key" text, "statusId" text) WHERE i."id" = m."id"`;
+    await tx.issueHistory.createMany({ data: moves.map((m) => ({ issueId: m.id, userId: ctx.user.id, field: "moved", fromValue: m.from, toValue: m.key })) });
+    await auditMany(moves.map((m) => ({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "issue.moved", entityType: "Issue", entityId: m.id, before: { key: m.from }, after: { key: m.key }, ip: ctx.ip })), tx);
+    return { ...(await tx.issue.findUniqueOrThrow({ where: { id: issue.id } })), movedCount: tree.length };
   }, { timeout: 30000 });
 }
 
@@ -437,5 +501,3 @@ export async function recordReview(ctx: Ctx, idOrKey: string, decision: "APPROVE
   await prisma.issueHistory.create({ data: { issueId: issue.id, userId: ctx.user.id, field: "review", toValue: decision } });
   return { ok: true };
 }
-
-export { notFound };

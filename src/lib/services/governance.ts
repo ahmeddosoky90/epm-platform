@@ -154,8 +154,7 @@ export async function implementChange(ctx: Ctx, crId: string) {
     const newEnd = p.plannedEndDate && cr.scheduleImpactDays ? new Date(p.plannedEndDate.getTime() + cr.scheduleImpactDays * 86400000) : p.plannedEndDate;
     await tx.project.update({ where: { id: p.id }, data: { plannedEndDate: newEnd, approvedBudget: { increment: cr.financialImpact } } });
     if (cr.scheduleImpactDays) {
-      const ms = await tx.milestone.findMany({ where: { projectId: p.id, completedAt: null } });
-      for (const m of ms) await tx.milestone.update({ where: { id: m.id }, data: { baselineDate: new Date(m.dueDate.getTime() + cr.scheduleImpactDays * 86400000), dueDate: new Date(m.dueDate.getTime() + cr.scheduleImpactDays * 86400000) } });
+      await tx.$executeRaw`UPDATE "Milestone" SET "baselineDate" = "dueDate" + make_interval(days => ${cr.scheduleImpactDays}::int), "dueDate" = "dueDate" + make_interval(days => ${cr.scheduleImpactDays}::int) WHERE "projectId" = ${p.id} AND "completedAt" IS NULL`;
     }
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "change.implemented", entityType: "ChangeRequest", entityId: cr.id, before: { plannedEndDate: p.plannedEndDate, approvedBudget: p.approvedBudget.toString() }, after: { plannedEndDate: newEnd, approvedBudget: p.approvedBudget.plus(cr.financialImpact).toString() }, ip: ctx.ip }, tx);
     return { ok: true };
