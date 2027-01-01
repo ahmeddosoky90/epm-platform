@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { can, hashPassword, requirePermission, validatePassword, type Ctx } from "../auth";
 import { audit } from "../audit";
+import { nextFree } from "../unique";
 import { addStatusToBoards } from "./setup";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { randomToken, sha256 } from "../crypto";
@@ -273,7 +274,7 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
     case "customField":
       if (c.action === "create") { need("name", "fieldType"); const base = "cf_" + (c.name!.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "field");
         // Arabic names have no Latin letters, so they share the base key and need a number
-        let key = base; for (let n = 2; await prisma.customField.findFirst({ where: { workspaceId: ws, key } }); n++) key = `${base}_${n}`;
+        const key = nextFree((await prisma.customField.findMany({ where: { workspaceId: ws, key: { startsWith: base } }, select: { key: true } })).map((f) => f.key), (n) => (n === 1 ? base : `${base}_${n}`));
         if (await prisma.customField.findFirst({ where: { workspaceId: ws, name: { equals: c.name!, mode: "insensitive" } } })) throw conflict("A custom field with that name already exists");
         result = await prisma.customField.create({ data: { workspaceId: ws, key, name: c.name!, fieldType: c.fieldType!, required: !!c.required, issueTypeIds: c.issueTypeIds ?? [], options: c.options ?? [] } }); }
       else if (c.action === "update") { await mine(prisma.customField); result = await prisma.customField.update({ where: { id: c.id }, data: { name: c.name, required: c.required, issueTypeIds: c.issueTypeIds, options: c.options } }); }
@@ -289,7 +290,8 @@ export async function changeConfig(ctx: Ctx, c: z.infer<typeof configSchema>) {
   return result ?? { ok: true };
 }
 
-export async function auditQuery(ctx: Ctx, f: { q?: string; eventType?: string; userId?: string; entityType?: string; from?: string; to?: string; page?: number }) {
+interface AuditFilter { q?: string; eventType?: string; userId?: string; entityType?: string; from?: string; to?: string }
+async function auditItems(ctx: Ctx, f: AuditFilter, take: number, skip: number) {
   requirePermission(ctx, "audit:view");
   for (const [k, v] of [["from", f.from], ["to", f.to]] as const) if (v && !isRealDate(v)) throw badRequest(`Enter a real date for "${k}" (YYYY-MM-DD)`);
   if (f.from && f.to && f.from > f.to) throw badRequest("The start date is after the end date");
@@ -299,8 +301,18 @@ export async function auditQuery(ctx: Ctx, f: { q?: string; eventType?: string; 
     ...(f.from || f.to ? { createdAt: { ...(f.from ? { gte: new Date(f.from) } : {}), ...(f.to ? { lte: new Date(f.to + "T23:59:59Z") } : {}) } } : {}),
     ...(f.q ? { OR: [{ entityId: f.q }, { eventType: { contains: f.q, mode: "insensitive" } }] } : {}),
   };
-  const page = Number.isFinite(f.page) ? Math.min(100000, Math.max(1, Math.floor(f.page!))) : 1;
-  const [items, total] = await Promise.all([prisma.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, take: 50, skip: (page - 1) * 50 }), prisma.auditLog.count({ where })]);
+  const [items, total] = await Promise.all([prisma.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, take, skip }), prisma.auditLog.count({ where })]);
   const users = await prisma.user.findMany({ where: { id: { in: [...new Set(items.map((i) => i.userId).filter(Boolean) as string[])] } }, select: { id: true, name: true } });
-  return { items, total, page, users: Object.fromEntries(users.map((u) => [u.id, u.name])), canExport: can(ctx, "report:export") };
+  return { items, total, users: Object.fromEntries(users.map((u) => [u.id, u.name])) };
+}
+export async function auditQuery(ctx: Ctx, f: AuditFilter & { page?: number }) {
+  const page = Number.isFinite(f.page) ? Math.min(100000, Math.max(1, Math.floor(f.page!))) : 1;
+  return { ...(await auditItems(ctx, f, 50, (page - 1) * 50)), page, canExport: can(ctx, "report:export") };
+}
+
+const AUDIT_EXPORT_MAX = 10_000;
+/** The newest matching entries, for a file. */
+export async function auditExport(ctx: Ctx, f: AuditFilter) {
+  requirePermission(ctx, "report:export");
+  return auditItems(ctx, f, AUDIT_EXPORT_MAX, 0);
 }

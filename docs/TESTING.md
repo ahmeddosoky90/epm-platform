@@ -7,7 +7,7 @@ npm test              # Vitest: unit and integration (needs a migrated and seede
 npm run typecheck
 ```
 
-72 tests, all passing:
+100 tests, all passing:
 
 | File | Covers |
 | --- | --- |
@@ -18,6 +18,7 @@ npm run typecheck
 | `tests/unit/sit-fixes.test.ts` | Regression tests for the defects of the December 2026 SIT/UAT run |
 | `tests/unit/i18n.test.ts` | Arabic and English plurals, server-composed sentences, and that every translation keeps its values |
 | `tests/integration/setup-features.test.ts` | Milestones, versions, workflows, teams, workspaces, CSV import and notification preferences against the real database |
+| `tests/integration/query-count.test.ts` | No N+1 queries: bulk edits, CSV and plan import, moves, sprints, workflow changes, reminders and exports send the same number of SQL statements for 3 rows as for 15 |
 
 The integration tests build the same `Ctx` that `getCtx()` builds, then call the service layer that the API routes use. They create temporary records and remove them at the end. One empty workspace stays, because the audit log is append-only.
 

@@ -27,18 +27,27 @@ export function normaliseField(f: FieldDef, v: unknown): unknown {
   }
 }
 
+export interface FieldRules { defs: FieldDef[]; memberIds: Set<string> }
+/** Everything checkCustomFields needs to check these sets of values. */
+export async function loadFieldRules(tx: Tx, workspaceId: string, values: Record<string, unknown>[]): Promise<FieldRules> {
+  const defs = await tx.customField.findMany({ where: { workspaceId } });
+  const people = [...new Set(defs.filter((f) => f.fieldType === "USER").flatMap((f) => values.map((v) => v[f.key]).filter((v): v is string => typeof v === "string" && !!v.trim()).map((v) => v.trim())))];
+  const members = people.length ? await tx.workspaceMember.findMany({ where: { workspaceId, userId: { in: people } }, select: { userId: true } }) : [];
+  return { defs, memberIds: new Set(members.map((m) => m.userId)) };
+}
+
 /**
  * Validates custom field values against their definitions and merges them over the current ones.
  * Mandatory fields must be filled when an issue is created and cannot be emptied afterwards.
  */
-export async function checkCustomFields(tx: Tx, workspaceId: string, typeId: string, values: Record<string, unknown>, mode: "create" | "update", current: Record<string, unknown> = {}): Promise<Prisma.InputJsonObject> {
-  const defs = (await tx.customField.findMany({ where: { workspaceId } })).filter((f) => !f.issueTypeIds.length || f.issueTypeIds.includes(typeId));
+export function checkCustomFields(rules: FieldRules, typeId: string, values: Record<string, unknown>, mode: "create" | "update", current: Record<string, unknown> = {}): Prisma.InputJsonObject {
+  const defs = rules.defs.filter((f) => !f.issueTypeIds.length || f.issueTypeIds.includes(typeId));
   const out: Record<string, unknown> = { ...current };
   for (const [k, v] of Object.entries(values)) {
     const f = defs.find((d) => d.key === k);
     if (!f) { if (empty(v) || (mode === "create")) continue; throw badRequest(`Unknown custom field for this issue type: ${k.slice(0, 60)}`); }
     const n = normaliseField(f, v);
-    if (f.fieldType === "USER" && n && !(await tx.workspaceMember.findFirst({ where: { workspaceId, userId: String(n) } }))) throw badRequest(`${f.name}: choose a member of this workspace`);
+    if (f.fieldType === "USER" && n && !rules.memberIds.has(String(n))) throw badRequest(`${f.name}: choose a member of this workspace`);
     if (n === null) delete out[k]; else out[k] = n;
   }
   const missing = defs.filter((f) => f.required && (mode === "create" || f.key in values) && (f.fieldType === "CHECKBOX" ? out[f.key] !== true && out[f.key] !== false : empty(out[f.key])));

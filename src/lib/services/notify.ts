@@ -7,32 +7,34 @@ type Tx = Prisma.TransactionClient | typeof prisma;
 export interface NotifyInput { userIds: (string | null | undefined)[]; kind: string; title: string; body?: string; link?: string; dedupeKey?: string; excludeUserId?: string }
 
 /**
- * In-app notification with de-duplication (unique userId+dedupeKey). If SMTP is configured,
- * an email copy is sent after the transaction (best effort, errors logged, never swallowed silently).
+ * In-app notifications with de-duplication (unique userId+dedupeKey). If email is configured, a copy is sent as well
+ * (best effort, errors logged, never swallowed silently). Any number of notifications takes the same few queries.
  */
-export async function notify(n: NotifyInput, tx: Tx = prisma) {
-  let ids = [...new Set(n.userIds.filter((x): x is string => !!x && x !== n.excludeUserId))];
-  if (n.dedupeKey && ids.length) {
+export async function notifyMany(list: NotifyInput[], tx: Tx = prisma) {
+  let out = list.flatMap((n) => [...new Set(n.userIds)].filter((id): id is string => !!id && id !== n.excludeUserId).map((userId) => ({ n, userId })));
+  const keys = [...new Set(out.flatMap((o) => o.n.dedupeKey ?? []))];
+  if (keys.length) {
     // Skip people who already got this notification so they are not emailed twice either
-    const seen = await tx.notification.findMany({ where: { userId: { in: ids }, dedupeKey: n.dedupeKey }, select: { userId: true } });
-    ids = ids.filter((id) => !seen.some((s) => s.userId === id));
+    const id = (userId: string, key: string) => `${userId} ${key}`;
+    const seen = new Set((await tx.notification.findMany({ where: { userId: { in: [...new Set(out.map((o) => o.userId))] }, dedupeKey: { in: keys } }, select: { userId: true, dedupeKey: true } })).map((s) => id(s.userId, s.dedupeKey!)));
+    out = out.filter(({ n, userId }) => { if (!n.dedupeKey) return true; const k = id(userId, n.dedupeKey); return !seen.has(k) && !!seen.add(k); });
   }
-  const prefs = new Map((await tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, notificationPrefs: true } })).map((u) => [u.id, u.notificationPrefs]));
-  const emailIds = ids.filter((id) => wants(prefs.get(id), n.kind, "email"));
-  ids = ids.filter((id) => wants(prefs.get(id), n.kind, "app"));
-  if (ids.length) await tx.notification.createMany({
-    data: ids.map((userId) => ({ userId, kind: n.kind, title: n.title, body: n.body, link: n.link, dedupeKey: n.dedupeKey ? `${n.dedupeKey}` : null })),
+  if (!out.length) return;
+  const users = new Map((await tx.user.findMany({ where: { id: { in: [...new Set(out.map((o) => o.userId))] } }, select: { id: true, email: true, isActive: true, notificationPrefs: true } })).map((u) => [u.id, u]));
+  const inApp = out.filter((o) => wants(users.get(o.userId)?.notificationPrefs, o.n.kind, "app"));
+  if (inApp.length) await tx.notification.createMany({
+    data: inApp.map(({ n, userId }) => ({ userId, kind: n.kind, title: n.title, body: n.body, link: n.link, dedupeKey: n.dedupeKey ?? null })),
     skipDuplicates: true,
   });
-  if (emailIds.length && mailConfigured() && process.env.EMAIL_NOTIFICATIONS !== "off") {
-    const users = await prisma.user.findMany({ where: { id: { in: emailIds }, isActive: true }, select: { email: true } });
-    const url = n.link ? `${process.env.APP_URL ?? ""}${n.link}` : undefined;
-    for (const u of users) {
-      sendMail({ to: u.email, subject: n.title, text: `${n.body ?? ""}\n\n${url ?? ""}`.trim() })
-        .catch((e) => console.error("[notify] email failed", u.email, e?.message));
-    }
-  }
+  if (!mailConfigured() || process.env.EMAIL_NOTIFICATIONS === "off") return;
+  const mails = out.flatMap(({ n, userId }) => {
+    const u = users.get(userId);
+    return u?.isActive && wants(u.notificationPrefs, n.kind, "email") ? [{ to: u.email, subject: n.title, text: `${n.body ?? ""}\n\n${n.link ? `${process.env.APP_URL ?? ""}${n.link}` : ""}`.trim() }] : [];
+  });
+  // In the background and one after the other, so a large batch of reminders is not a burst at the mail server
+  void (async () => { for (const m of mails) await sendMail(m).catch((e) => console.error("[notify] email failed", m.to, e?.message)); })();
 }
+export const notify = (n: NotifyInput, tx: Tx = prisma) => notifyMany([n], tx);
 
 /** Mentions use @email-localpart or @"Full Name" in comment bodies. */
 export async function resolveMentions(workspaceId: string, text: string): Promise<string[]> {

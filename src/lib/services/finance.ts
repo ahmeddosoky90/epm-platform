@@ -69,5 +69,3 @@ export async function laborCosts(projectId: string) {
   const actualAllocCost = sum(allocs.map((a) => laborCost(a.actualHours, a.resource.hourlyRate)));
   return { rows, total: sum(rows.map((r) => r.cost ?? 0)), plannedCost, actualAllocCost };
 }
-
-export type BudgetLineInput = Prisma.BudgetLineUncheckedCreateInput;

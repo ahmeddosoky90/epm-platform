@@ -13,6 +13,6 @@ export const POST = api(async (req, ctx, p) => {
   const issues = await prisma.issue.findMany({ where: { projectId: project.id, key: { in: keys } }, select: { id: true, key: true, rank: true } });
   if (issues.length !== keys.length) throw badRequest("Some issues are not in this project");
   const base = Math.min(...issues.map((i) => i.rank));
-  await prisma.$transaction(keys.map((k, idx) => prisma.issue.update({ where: { key: k }, data: { rank: base + idx * 10 } })));
+  await prisma.$executeRaw`UPDATE "Issue" i SET "rank" = ${base}::float8 + (k."n" - 1) * 10, "updatedAt" = ${new Date()} FROM unnest(${keys}::text[]) WITH ORDINALITY AS k("key", "n") WHERE i."key" = k."key" AND i."projectId" = ${project.id}`;
   return { ok: true };
 });
