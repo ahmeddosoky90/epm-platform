@@ -4,14 +4,15 @@
  *   node scripts/render.mjs sync             create the web service if missing, then write its env vars
  *   node scripts/render.mjs deploy [sha]     deploy a commit (default: branch head) and wait until live
  *   node scripts/render.mjs status           service URL, latest deploys, health
- *   node scripts/render.mjs logs [n]         last n app log lines (emails, IPs and tokens redacted)
+ *   node scripts/render.mjs health           full health report: names and results only, because the output is public
+ *   node scripts/render.mjs logs [n]         last n app log lines (who, when, what and the error reference; messages stay in the SystemLog table)
  *   node scripts/render.mjs restart | rollback
  *   node scripts/render.mjs export-env [--optional] KEY…  write the service's values for KEY… to $GITHUB_ENV (masked);
  *                                        --optional sets RENDER_NOT_READY=true instead of failing before the first deploy
  *
  * Inputs (env): RENDER_API_KEY, and for `sync`: SUPABASE_DB_URL, STORAGE_S3_ACCESS_KEY, STORAGE_S3_SECRET_KEY,
  * and optionally BREVO_API_KEY + MAIL_FROM (email). Secrets the app needs but nobody has to type (APP_ENCRYPTION_KEY, CRON_SECRET,
- * BACKUP_PASSPHRASE, EDGE_PROXY_KEY) are generated once and kept on the Render service; later syncs never change them.
+ * BACKUP_PASSPHRASE, EDGE_PROXY_KEY, HEALTH_TOKEN) are generated once and kept on the Render service; later syncs never change them.
  * Nothing secret is printed: every value is masked in the Actions log before use.
  */
 import { randomBytes } from "node:crypto";
@@ -22,7 +23,7 @@ const SERVICE_NAME = process.env.RENDER_SERVICE_NAME || "lumen-pmo";
 const REGION = process.env.RENDER_REGION || "frankfurt";
 const REPO = process.env.RENDER_REPO || `https://github.com/${process.env.GITHUB_REPOSITORY || "ahmeddosoky90/epm-platform"}`;
 const BRANCH = process.env.RENDER_BRANCH || "main";
-const GENERATED = ["APP_ENCRYPTION_KEY", "CRON_SECRET", "BACKUP_PASSPHRASE", "EDGE_PROXY_KEY"];
+const GENERATED = ["APP_ENCRYPTION_KEY", "CRON_SECRET", "BACKUP_PASSPHRASE", "EDGE_PROXY_KEY", "HEALTH_TOKEN"];
 
 const mask = (v) => { if (v && process.env.GITHUB_ACTIONS) for (const line of String(v).split("\n")) if (line) console.log(`::add-mask::${line}`); };
 const die = (msg) => { console.error(`::error::${msg}`); process.exit(1); };
@@ -90,6 +91,7 @@ function desiredEnv(existing, appUrl) {
     APP_URL: appUrl,
     COOKIE_SECURE: "true",
     DATABASE_URL: db.url,
+    DATABASE_MAX_MB: process.env.DATABASE_MAX_MB || "500", // Supabase free plan
     STORAGE_DRIVER: "s3",
     STORAGE_S3_BUCKET: process.env.STORAGE_S3_BUCKET || "epm-files",
     STORAGE_S3_ENDPOINT: `https://${db.ref}.storage.supabase.co/storage/v1/s3`,
@@ -205,12 +207,19 @@ const REDACT = [
 ];
 const redact = (s) => REDACT.reduce((t, [re, rep]) => t.replace(re, rep), s);
 
+/** The app logs JSON lines (src/lib/log.ts). Their messages and stack traces can hold project data, so only the outline is printed here. */
+function publicLine(message) {
+  let e; try { e = JSON.parse(message); } catch { return redact(message).slice(0, 2000); }
+  if (!e || typeof e !== "object" || !e.event) return redact(message).slice(0, 2000);
+  return [e.level, e.event, e.method, e.path && redact(e.path), e.data?.status, e.data?.ms !== undefined && `${e.data.ms}ms`, e.requestId && `ref=${e.requestId}`].filter(Boolean).join(" ");
+}
+
 async function logs(n = 200) {
   const svc = await requireService();
   const q = new URLSearchParams({ ownerId: svc.ownerId || (await ownerId()), resource: svc.id, limit: String(Math.min(Number(n) || 200, 1000)), direction: "backward" });
   const res = await render("GET", `/logs?${q}`);
   const lines = (res.logs ?? []).slice().reverse();
-  for (const l of lines) console.log(`${l.timestamp}  ${redact(String(l.message ?? "")).slice(0, 2000)}`);
+  for (const l of lines) console.log(`${l.timestamp}  ${publicLine(String(l.message ?? ""))}`);
   if (!lines.length) console.log("(no log lines returned)");
 }
 
@@ -222,6 +231,21 @@ async function status() {
     console.log(`  ${d.createdAt}  ${d.status.padEnd(18)} ${d.id}  ${d.commit?.id?.slice(0, 7) ?? ""} ${(d.commit?.message ?? "").split("\n")[0].slice(0, 70)}`);
   }
   await health(svc.serviceDetails?.url, 3).catch(() => {});
+}
+
+async function fullHealth() {
+  const svc = await requireService();
+  const token = (await getEnv(svc.id)).HEALTH_TOKEN;
+  if (!token) die("HEALTH_TOKEN is not set on Render yet; run the deploy workflow first");
+  mask(token);
+  const res = await fetch(`${svc.serviceDetails?.url}/api/health/details`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(120_000) });
+  const report = (await res.json().catch(() => null))?.data;
+  if (!report) die(`The app returned ${res.status} without a report`);
+  console.log(`overall: ${report.status}, release ${report.release}`);
+  for (const c of report.checks) console.log(`  ${c.status.padEnd(8)} ${c.name} (${c.ms} ms)`);
+  for (const e of report.recentErrors) console.log(`  error    ${e.event} x${e.count}, last ${e.lastAt} ref=${e.requestId ?? "-"}`);
+  const bad = report.checks.filter((c) => c.status === "fail").map((c) => c.name);
+  if (bad.length) die(`Not working: ${bad.join(", ")}`);
 }
 
 async function restart() {
@@ -265,6 +289,6 @@ async function exportEnv(keys) {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-const commands = { sync, deploy: () => deploy(args[0]), status, logs: () => logs(args[0]), restart, rollback, "export-env": () => exportEnv(args) };
+const commands = { sync, deploy: () => deploy(args[0]), status, health: fullHealth, logs: () => logs(args[0]), restart, rollback, "export-env": () => exportEnv(args) };
 if (!commands[cmd]) die(`Unknown command "${cmd ?? ""}". Use: ${Object.keys(commands).join(", ")}`);
 await commands[cmd]();

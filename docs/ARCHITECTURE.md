@@ -67,7 +67,7 @@ The UI is rendered on the server. Pages are server components that read through 
 
 - The app is stateless apart from **in-memory rate limits and WebSocket tickets**. For more than one instance, either use sticky sessions for `/ws/*` together with the ticket endpoint, or move tickets and rate limits to Redis (the interfaces in `src/lib/tech/tickets.ts` and `src/lib/rate-limit.ts` are small).
 - Long-lived WebSockets need the proxy idle timeout set above `TECH_IDLE_MINUTES`.
-- Health check: `GET /api/health`. Logs go to stdout.
+- Health check and system log: [OPERATIONS.md](OPERATIONS.md).
 - Scheduled job: `POST /api/jobs/reminders`, hourly, with `Authorization: Bearer $CRON_SECRET`.
 - Backups: PostgreSQL (`pg_dump`, or point-in-time recovery with WAL archiving) plus the storage directory or bucket. Keep `APP_ENCRYPTION_KEY` in a secrets manager.
 

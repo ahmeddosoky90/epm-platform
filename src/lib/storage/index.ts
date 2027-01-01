@@ -139,3 +139,13 @@ export async function getObject(key: string): Promise<Buffer> {
   try { return await readFile(localPath(rel)); }
   catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") throw notFound("File"); throw e; }
 }
+
+/** Writes, reads back and compares a small file. It always uses the same key, so nothing piles up. Throws with the reason when it cannot. */
+export async function checkStorage(): Promise<string> {
+  const text = `health ${Date.now()}`, rel = "health/probe.txt";
+  if (driver() === "s3") await s3Client().send(new PutObjectCommand({ Bucket: bucket(), Key: rel, Body: text, ContentType: "text/plain" }));
+  else { await mkdir(path.dirname(localPath(rel)), { recursive: true }); await writeFile(localPath(rel), text); }
+  const back = (await getObject(`${driver()}:${rel}`)).toString();
+  if (!back.startsWith("health ")) throw new Error("The file read back is not the file that was written");
+  return driver() === "s3" ? `bucket ${bucket()} can be written and read` : "the local folder can be written and read";
+}

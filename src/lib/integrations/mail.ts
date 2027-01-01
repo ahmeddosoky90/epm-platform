@@ -1,5 +1,7 @@
+import { randomUUID } from "crypto";
 import nodemailer from "nodemailer";
 import { prisma } from "../db";
+import { log } from "../log";
 
 /**
  * Outgoing email. Three real transports, nothing is faked:
@@ -61,14 +63,32 @@ async function sendViaRelay(m: { to: string; subject: string; text: string; html
     return body;
   } finally {
     // Already gone after a send. This clears it when the function never got to it, because messages can hold password links.
-    await prisma.mailOutbox.deleteMany({ where: { id } }).catch(() => {});
+    await prisma.mailOutbox.deleteMany({ where: { id } }).catch((e) => log.error("mail.outbox_not_cleared", { id }, e));
   }
 }
 
 export async function sendMail(m: { to: string; subject: string; text: string; html?: string }) {
   const provider = mailProvider();
   if (!provider) throw new Error("Outgoing email is not configured");
-  if (provider === "brevo") return sendViaBrevo(m);
-  if (provider === "gmail") return sendViaRelay(m);
-  return getTransport().sendMail({ from: fromHeader(), ...m });
+  try {
+    if (provider === "brevo") return await sendViaBrevo(m);
+    if (provider === "gmail") return await sendViaRelay(m);
+    return await getTransport().sendMail({ from: fromHeader(), ...m });
+  } catch (e) { log.error("mail.failed", { provider }, e); throw e; }
+}
+
+/** Checks the mail service without sending anything. Throws with the reason when it cannot send. */
+export async function checkMail(): Promise<string> {
+  const provider = mailProvider(), signal = AbortSignal.timeout(10_000);
+  if (provider === "smtp") { await getTransport().verify(); return "the SMTP server accepts our sign-in"; }
+  if (provider === "brevo") {
+    const res = await fetch("https://api.brevo.com/v3/account", { headers: { "api-key": process.env.BREVO_API_KEY!, accept: "application/json" }, signal });
+    if (!res.ok) throw new Error(`Brevo returned ${res.status}`);
+    return "Brevo accepts our key";
+  }
+  // The function looks for its Gmail settings before the message, so an id that does not exist proves that it runs, has them and reaches the database.
+  const res = await fetch(process.env.MAIL_RELAY_URL!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: randomUUID() }), signal });
+  const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+  if (res.status !== 404 || !error?.startsWith("Message not found")) throw new Error(`The send-mail function returned ${res.status}${error ? `: ${error}` : ""}`);
+  return "the send-mail function is running and has its Gmail settings";
 }

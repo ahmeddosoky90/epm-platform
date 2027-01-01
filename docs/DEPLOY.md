@@ -24,7 +24,7 @@ Add these under **Settings → Secrets and variables → Actions**. They are the
 | `BREVO_API_KEY` | Optional, used instead of Gmail when set. Brevo → SMTP & API → API Keys |
 | `MAIL_FROM` | Needed with `BREVO_API_KEY`: a sender address verified in Brevo |
 
-The first deploy generates `APP_ENCRYPTION_KEY`, `CRON_SECRET` and `BACKUP_PASSPHRASE` and stores them only as Render environment variables. Later deploys never change them. Copy `BACKUP_PASSPHRASE` and `APP_ENCRYPTION_KEY` somewhere safe outside Render: you need them to restore a backup.
+The first deploy generates `APP_ENCRYPTION_KEY`, `CRON_SECRET`, `BACKUP_PASSPHRASE`, `EDGE_PROXY_KEY` and `HEALTH_TOKEN` and stores them only as Render environment variables. Later deploys never change them. Copy `BACKUP_PASSPHRASE` and `APP_ENCRYPTION_KEY` somewhere safe outside Render: you need them to restore a backup.
 
 The S3 endpoint, region and project are worked out from `SUPABASE_DB_URL`, so they need no secrets.
 
@@ -52,9 +52,9 @@ Many networks in Egypt cannot connect to Render's addresses (measured on 2026-12
 | Workflow | When | What it does |
 | --- | --- | --- |
 | `ci.yml` | Every pull request and push to `main` | Typecheck, migrate and seed a throwaway Postgres, tests, build |
-| `deploy.yml` | Push to `main`, or run by hand | Migrate Supabase → create the bucket if needed → create or update the Render service and its settings → deploy this commit and wait for `/api/health` → create the first administrator if there are no users yet |
+| `deploy.yml` | Push to `main`, or run by hand | Migrate Supabase → create the bucket if needed → create or update the Render service and its settings → deploy this commit and wait for `/api/health` → full health check → create the first administrator if there are no users yet |
 | `cron.yml` | Every 10 minutes; reminders at minute 7 of each hour | Health ping (keeps the free service awake and the Supabase project active), `POST /api/jobs/reminders` |
-| `ops.yml` | By hand | `status`, `logs` (redacted), `restart`, `rollback`, `migrate`, `sync-settings`, `admin-access` (reset the admin's password from `ADMIN_PASSWORD`, or email a set-password link) |
+| `ops.yml` | By hand | `status`, `health` (results without details), `logs` (outline only; messages are in the [system log](OPERATIONS.md)), `restart`, `rollback`, `migrate`, `sync-settings`, `admin-access` (reset the admin's password from `ADMIN_PASSWORD`, or email a set-password link) |
 | `backup.yml` | Nightly 01:40 UTC, or by hand | `pg_dump` encrypted with `BACKUP_PASSPHRASE`, kept 30 days as an artifact |
 
 The repository is public, so Actions logs are public. The scripts mask every secret, never print set-password links, and redact emails, IP addresses and tokens from app logs.

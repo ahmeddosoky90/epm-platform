@@ -8,7 +8,7 @@ export interface NotifyInput { userIds: (string | null | undefined)[]; kind: str
 
 /**
  * In-app notifications with de-duplication (unique userId+dedupeKey). If email is configured, a copy is sent as well
- * (best effort, errors logged, never swallowed silently). Any number of notifications takes the same few queries.
+ * (best effort; sendMail logs failures). Any number of notifications takes the same few queries.
  */
 export async function notifyMany(list: NotifyInput[], tx: Tx = prisma) {
   let out = list.flatMap((n) => [...new Set(n.userIds)].filter((id): id is string => !!id && id !== n.excludeUserId).map((userId) => ({ n, userId })));
@@ -32,7 +32,7 @@ export async function notifyMany(list: NotifyInput[], tx: Tx = prisma) {
     return u?.isActive && wants(u.notificationPrefs, n.kind, "email") ? [{ to: u.email, subject: n.title, text: `${n.body ?? ""}\n\n${n.link ? `${process.env.APP_URL ?? ""}${n.link}` : ""}`.trim() }] : [];
   });
   // In the background and one after the other, so a large batch of reminders is not a burst at the mail server
-  void (async () => { for (const m of mails) await sendMail(m).catch((e) => console.error("[notify] email failed", m.to, e?.message)); })();
+  void (async () => { for (const m of mails) await sendMail(m).catch(() => {}); })(); // sendMail has logged it
 }
 export const notify = (n: NotifyInput, tx: Tx = prisma) => notifyMany([n], tx);
 

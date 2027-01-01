@@ -9,6 +9,7 @@ import { CLIENT_IP_HEADER } from "@/lib/client-ip";
 import { rateLimit } from "@/lib/rate-limit";
 import { AppError } from "@/lib/errors";
 import { audit } from "@/lib/audit";
+import { log } from "@/lib/log";
 
 /** POST {email}: request reset (always 200 to avoid account enumeration). Email is sent if SMTP configured. */
 export async function POST(req: NextRequest) {
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
       await prisma.passwordResetToken.create({ data: { id: sha256(token), userId: u.id, expiresAt: new Date(Date.now() + 30 * 60_000) } });
       const link = `${process.env.APP_URL ?? ""}/reset?token=${token}`;
       if (mailConfigured()) await sendMail({ to: u.email, subject: "Reset your Lumen PMO password", text: `Use this link within 30 minutes: ${link}` });
-      else console.warn(`[reset] SMTP not configured; an administrator can issue a reset link from Administration → Users.`);
+      else log.warn("mail.not_configured", { needed: "password reset", instead: "an administrator can issue a link from Administration → Users" });
     }
     return NextResponse.json({ data: { ok: true, emailEnabled: mailConfigured() } });
   } catch (e) { return errorResponse(e); }

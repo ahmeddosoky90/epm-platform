@@ -40,6 +40,7 @@ export function translate(lang: Lang, s: string, args: Arg[] = []): string {
  * part is translated by itself, so a stage name inside a sentence is Arabic too while keys and titles stay as they are.
  */
 const MESSAGES: [RegExp, string][] = [
+  [/^(.+) — reference ([0-9a-f]{16})$/, "{0} — المرجع {1}"],
   [/^Approval needed: ([^·]+) · (.+)$/, "مطلوب موافقتك: {0} · {1}"], [/^Approval needed: (.+)$/, "مطلوب موافقتك: {0}"], [/^Approval delegated to you: (.+)$/, "فُوّضت إليك موافقة: {0}"],
   [/^Change request (\S+) needs review$/, "طلب التغيير {0} يحتاج إلى مراجعة"], [/^(.+) was assigned to you$/, "أُسند إليك {0}"], [/^Dependency (\S+) is blocked$/, "الاعتمادية {0} معطلة"],
   [/^(\S+) depends on it$/, "يعتمد عليها {0}"], [/^(\S+) moved to (.+)$/, "نُقل {0} إلى {1}"], [/^(.+) mentioned you on (\S+)$/, "أشار إليك {0} في {1}"], [/^New comment on (\S+)$/, "تعليق جديد على {0}"],

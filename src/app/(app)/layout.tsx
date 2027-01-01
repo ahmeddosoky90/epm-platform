@@ -4,6 +4,7 @@ import { getCtx, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { Shell, type NavItem } from "@/components/shell/shell";
 import { ToastProvider } from "@/components/ui/toast";
+import { ErrorReporter } from "@/components/shell/error-reporter";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const localNav = nav.map((n) => ({ ...n, label: tr(n.label), section: n.section && tr(n.section) }));
   return (
     <ToastProvider>
+      <ErrorReporter />
       <Shell lang={tr.lang} nav={localNav} user={{ name: ctx.user.name, email: ctx.user.email, role: ctx.roleName, avatarUrl: self?.avatarUrl ?? null }} workspace={ctx.workspace} workspaces={workspaces.map((w) => w.workspace)} unread={unread} canCreate={P("issue:create")} canAddWorkspace={ctx.permissions.includes("*")}>
         {children}
       </Shell>
