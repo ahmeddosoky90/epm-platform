@@ -26,7 +26,7 @@ PostgreSQL 14 or later, accessed through Prisma. The schema is in `prisma/schema
 | Finance | `BudgetLine`, `FinancialTransaction`, `ExchangeRate`, `Holiday` |
 | Resources | `Resource`, `ResourceAllocation`, `ResourceLeave` |
 | Documents | `Document`, `DocumentVersion`, `Requirement` |
-| Platform | `Notification`, `AuditLog`, `TechConnection`, `TechSession`, `IntegrationAccount` |
+| Platform | `Notification`, `AuditLog`, `SystemLog`, `TechConnection`, `TechSession`, `IntegrationAccount` |
 
 ## Sensitive columns
 

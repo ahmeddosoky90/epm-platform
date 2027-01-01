@@ -8,7 +8,7 @@ export interface NotifyInput { userIds: (string | null | undefined)[]; kind: str
 
 /**
  * In-app notification with de-duplication (unique userId+dedupeKey). If SMTP is configured,
- * an email copy is sent after the transaction (best effort, errors logged, never swallowed silently).
+ * an email copy is sent after the transaction (best effort; sendMail logs failures).
  */
 export async function notify(n: NotifyInput, tx: Tx = prisma) {
   let ids = [...new Set(n.userIds.filter((x): x is string => !!x && x !== n.excludeUserId))];
@@ -29,7 +29,7 @@ export async function notify(n: NotifyInput, tx: Tx = prisma) {
     const url = n.link ? `${process.env.APP_URL ?? ""}${n.link}` : undefined;
     for (const u of users) {
       sendMail({ to: u.email, subject: n.title, text: `${n.body ?? ""}\n\n${url ?? ""}`.trim() })
-        .catch((e) => console.error("[notify] email failed", u.email, e?.message));
+        .catch(() => {}); // sendMail has logged it
     }
   }
 }

@@ -19,12 +19,14 @@ import { audit } from "./src/lib/audit";
 import { CLIENT_IP_HEADER } from "./src/lib/client-ip";
 import { applyProxyHeaders } from "./src/lib/edge-proxy";
 import { hasPermission } from "./src/lib/rbac/permissions";
+import { flushLog, log, newScope, runInScope, tagRequest, type RequestScope } from "./src/lib/log";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.PORT ?? 3000);
 const IDLE_MS = Number(process.env.TECH_IDLE_MINUTES ?? 30) * 60_000;
 const app = next({ dev });
 const handle = app.getRequestHandler();
+const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS ?? 5000);
 
 function originOk(req: IncomingMessage) {
   const origin = req.headers.origin; if (!origin) return false;
@@ -43,6 +45,7 @@ async function authorise(ws: WebSocket, req: IncomingMessage, ticketId: string, 
   ]);
   const perms = user?.isPlatformAdmin ? ["*"] : member?.role.permissions ?? [];
   if (!user?.isActive || !conn || conn.protocol !== protocol || !hasPermission(perms, "tech:access")) { ws.close(4403, "Not allowed"); return null; }
+  tagRequest({ userId: user.id, workspaceId: t.workspaceId });
   return { t, user, conn, ip };
 }
 
@@ -58,14 +61,14 @@ async function rdpSession(ws: WebSocket, req: IncomingMessage, ticketId: string)
   const touch = () => { if (idle) clearTimeout(idle); idle = setTimeout(() => { outcome = "idle-timeout"; ws.close(1000); }, IDLE_MS); };
   ws.once("close", async () => {
     if (idle) clearTimeout(idle); guac?.socket.destroy();
-    await prisma.techSession.update({ where: { id: session.id }, data: { endedAt: new Date(), bytesIn, bytesOut, outcome } }).catch(() => {});
-    await audit({ workspaceId: t.workspaceId, userId: user.id, eventType: "tech.rdp_ended", entityType: "TechConnection", entityId: conn.id, after: { sessionId: session.id, bytesIn, bytesOut, outcome }, ip }).catch(() => {});
+    await prisma.techSession.update({ where: { id: session.id }, data: { endedAt: new Date(), bytesIn, bytesOut, outcome } }).catch((e) => log.error("tech.session_not_saved", { sessionId: session.id }, e));
+    await audit({ workspaceId: t.workspaceId, userId: user.id, eventType: "tech.rdp_ended", entityType: "TechConnection", entityId: conn.id, after: { sessionId: session.id, bytesIn, bytesOut, outcome }, ip }).catch((e) => log.error("tech.audit_not_saved", { sessionId: session.id }, e));
   });
   try {
     guac = await guacdConnect({ hostname: conn.host, port: conn.port, username: conn.username, domain: conn.domain, password: t.password ?? (conn.secretEnc ? decryptSecret(conn.secretEnc) : undefined), ignoreCert: conn.ignoreCert,
       width: Math.min(3840, Number(q.width) || 1280), height: Math.min(2160, Number(q.height) || 720), dpi: Math.min(300, Number(q.dpi) || 96) });
   } catch (e) {
-    outcome = "connect-failed";
+    outcome = "connect-failed"; log.warn("tech.connect_failed", { protocol: "RDP", connectionId: conn.id }, e);
     if (ws.readyState === ws.OPEN) ws.send(encode("error", (e as Error).message, "519"));
     ws.close(1011); return;
   }
@@ -101,8 +104,8 @@ async function sshSession(ws: WebSocket, req: IncomingMessage, ticketId: string)
   const finish = async () => {
     if (idle) clearTimeout(idle);
     ssh?.client.end();
-    await prisma.techSession.update({ where: { id: session.id }, data: { endedAt: new Date(), bytesIn, bytesOut, outcome } }).catch(() => {});
-    await audit({ workspaceId: t.workspaceId, userId: user.id, eventType: "tech.ssh_ended", entityType: "TechConnection", entityId: conn.id, after: { sessionId: session.id, bytesIn, bytesOut, outcome }, ip }).catch(() => {});
+    await prisma.techSession.update({ where: { id: session.id }, data: { endedAt: new Date(), bytesIn, bytesOut, outcome } }).catch((e) => log.error("tech.session_not_saved", { sessionId: session.id }, e));
+    await audit({ workspaceId: t.workspaceId, userId: user.id, eventType: "tech.ssh_ended", entityType: "TechConnection", entityId: conn.id, after: { sessionId: session.id, bytesIn, bytesOut, outcome }, ip }).catch((e) => log.error("tech.audit_not_saved", { sessionId: session.id }, e));
   };
   ws.once("close", () => { void finish(); });
 
@@ -125,17 +128,32 @@ async function sshSession(ws: WebSocket, req: IncomingMessage, ticketId: string)
       });
     });
   } catch (e) {
-    outcome = "connect-failed";
+    outcome = "connect-failed"; log.warn("tech.connect_failed", { protocol: "SSH", connectionId: conn.id }, e);
     send({ type: "error", text: (e as Error).message });
     ws.close(1011);
   }
 }
 
+/** One line per request. Static files are left out, and so are health pings that succeed. */
+function logRequest(s: RequestScope, status: number, finished: boolean) {
+  const ms = Date.now() - s.startedAt, path = s.path ?? "";
+  if (path.startsWith("/_next/") || (path.startsWith("/api/health") && status < 400)) return;
+  const entry = { status, ms, ...(finished ? {} : { aborted: true }) };
+  if (ms >= SLOW_REQUEST_MS) log.warn("http.slow", entry); else log.info("http.request", entry);
+}
+
+// A crash is saved before the process ends. Unhandled rejections do not end it: one failed background task must not take everyone's session down.
+process.on("unhandledRejection", (e) => log.error("server.unhandled_rejection", {}, e));
+process.on("uncaughtException", (e) => { log.error("server.crashed", {}, e); void flushLog().finally(() => process.exit(1)); });
+
 app.prepare().then(() => {
   const server = createServer((req, res) => {
     // Overwrites whatever the caller sent under this name; the app reads the address only from here.
     applyProxyHeaders(req.headers, req.socket.remoteAddress);
-    return handle(req, res, parse(req.url ?? "", true));
+    const url = parse(req.url ?? "", true), scope = newScope(req.method, url.pathname ?? "/");
+    res.setHeader("X-Request-Id", scope.requestId);
+    res.once("close", () => runInScope(scope, () => logRequest(scope, res.statusCode, res.writableFinished)));
+    return runInScope(scope, () => handle(req, res, url));
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   const guacWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024, handleProtocols: (p) => (p.has("guacamole") ? "guacamole" : false) });
@@ -145,15 +163,18 @@ app.prepare().then(() => {
     const { pathname, query } = parse(req.url ?? "", true);
     if (pathname === "/ws/ssh") {
       if (!originOk(req)) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); return; }
-      wss.handleUpgrade(req, socket, head, (ws) => { void sshSession(ws, req, String(query.ticket ?? "")); });
+      wss.handleUpgrade(req, socket, head, (ws) => { void runInScope(newScope("WS", pathname), () => sshSession(ws, req, String(query.ticket ?? ""))); });
       return;
     }
     if (pathname === "/ws/rdp") {
       if (!originOk(req)) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); return; }
-      guacWss.handleUpgrade(req, socket, head, (ws) => { void rdpSession(ws, req, String(query.ticket ?? "")); });
+      guacWss.handleUpgrade(req, socket, head, (ws) => { void runInScope(newScope("WS", pathname), () => rdpSession(ws, req, String(query.ticket ?? ""))); });
       return;
     }
     nextUpgrade(req, socket, head); // Next.js dev HMR
   });
-  server.listen(port, () => console.log(`> Lumen PMO ready on http://localhost:${port} (${dev ? "dev" : "production"})`));
+  // The health check compares starts with stops: a start without a stop before it means the process was killed, for example for using too much memory.
+  const stop = (signal: string) => { log.info("server.stopping", { signal }, { store: true }); void flushLog().finally(() => process.exit(0)); };
+  process.once("SIGTERM", stop); process.once("SIGINT", stop);
+  server.listen(port, () => log.info("server.started", { url: `http://localhost:${port}`, mode: dev ? "dev" : "production" }, { store: true }));
 });

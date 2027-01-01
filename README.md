@@ -69,7 +69,7 @@ npm ci && npx prisma migrate deploy && npm run build && npm start
 - Put the app behind HTTPS. Session cookies are `Secure` in production.
 - Set `APP_URL` to the public URL. WebSocket connections from any other origin are refused.
 - Run reminders every hour with `curl -X POST -H "Authorization: Bearer $CRON_SECRET" $APP_URL/api/jobs/reminders`.
-- Load balancers can probe `GET /api/health`, which returns 200 when the app and the database are up and 503 otherwise.
+- Load balancers can probe `GET /api/health`, which returns 200 when the app and the database are up and 503 otherwise. The full report and the system log are described in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - Back up PostgreSQL (for example nightly with `pg_dump -Fc`) and the storage directory or bucket. Keep `APP_ENCRYPTION_KEY` safe: without it, stored server and mailbox credentials cannot be decrypted.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for deployment topology and scaling notes.

@@ -1110,3 +1110,24 @@ model MailOutbox {
   html      String?
   createdAt DateTime @default(now())
 }
+
+// Errors, warnings and milestones of the running system (src/lib/log.ts). Kept 30 days. AuditLog records what people did; this records what went wrong.
+model SystemLog {
+  id          String   @id @default(uuid())
+  createdAt   DateTime @default(now())
+  level       String   // info | warn | error
+  event       String   // what happened, e.g. api.unhandled, mail.failed, server.started
+  message     String?
+  requestId   String?  // the X-Request-Id of the response, which users see as the error reference
+  method      String?
+  path        String?  // without the query string
+  userId      String?
+  workspaceId String?
+  data        Json?
+  stack       String?
+  release     String?  // commit that was running
+
+  @@index([createdAt])
+  @@index([event, createdAt])
+  @@index([requestId])
+}

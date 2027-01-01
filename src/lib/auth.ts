@@ -7,6 +7,7 @@ import { AppError, forbidden, unauthorized } from "./errors";
 import { hasPermission, type Permission } from "./rbac/permissions";
 import { audit } from "./audit";
 import { CLIENT_IP_HEADER } from "./client-ip";
+import { tagRequest } from "./log";
 import { hashPassword, verifyAgainstDummy, verifyPassword } from "./password-hash";
 export { hashPassword, verifyPassword };
 
@@ -91,6 +92,7 @@ export async function getCtx(): Promise<Ctx | null> {
   if (now - s.lastSeenAt.getTime() > 60_000 || s.workspaceId !== member.workspaceId) {
     await prisma.session.update({ where: { id: s.id }, data: { lastSeenAt: new Date(), workspaceId: member.workspaceId } });
   }
+  tagRequest({ userId: s.userId, workspaceId: member.workspaceId });
   const h = await headers();
   const perms = s.user.isPlatformAdmin ? ["*"] : member.role.permissions;
   return {

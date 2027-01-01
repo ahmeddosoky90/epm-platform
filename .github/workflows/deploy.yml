@@ -35,6 +35,14 @@ jobs:
         run: node scripts/render.mjs sync
       - name: Deploy this commit
         run: node scripts/render.mjs deploy "$GITHUB_SHA"
+      # Lets a query in the database ask for the full health report (docs/OPERATIONS.md). Supabase Vault stores the token encrypted.
+      - name: Read the health token from Render
+        run: node scripts/render.mjs export-env HEALTH_TOKEN
+      - name: Share the health token with Supabase
+        run: psql "$SUPABASE_DB_URL" -X -q -o /dev/null -v ON_ERROR_STOP=1 -v token="$HEALTH_TOKEN" -f scripts/share-health-token.sql
+      - name: Full health check
+        continue-on-error: true # the new version is already live; a failing mail service, for example, must not block the steps after it
+        run: node scripts/render.mjs health
       - name: First administrator (only when the database has no users)
         env:
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
