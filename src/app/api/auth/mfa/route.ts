@@ -4,7 +4,8 @@ import { z } from "zod";
 import { authenticator } from "otplib";
 import { prisma } from "@/lib/db";
 import { sha256, encryptSecret, decryptSecret } from "@/lib/crypto";
-import { MAX_FAILED_LOGINS, SESSION_COOKIE, registerFailure, requireCtx, verifyPassword } from "@/lib/auth";
+import { MAX_FAILED_LOGINS, registerFailure, requireCtx, verifyPassword } from "@/lib/auth";
+import { SESSION_COOKIE } from "@/lib/session-cookie";
 import { CLIENT_IP_HEADER } from "@/lib/client-ip";
 import { rateLimit } from "@/lib/rate-limit";
 import { checkOrigin, errorResponse } from "@/lib/api";
@@ -38,15 +39,17 @@ export async function POST(req: NextRequest) {
   } catch (e) { return errorResponse(e); }
 }
 
+const alreadyOn = () => new AppError(409, "MFA_ON", "Two-step sign-in is already on. Turn it off first to set it up again.");
+
 /** PUT: begin enrolment (returns otpauth URI). PATCH {code}: confirm & enable. DELETE {password, code}: disable. */
 export async function PUT(req: NextRequest) {
   try {
     checkOrigin(req);
     const ctx = await requireCtx();
     // Starting a new enrolment replaces the secret, so it must not become a way to switch MFA off
-    if ((await prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } })).mfaEnabled) throw new AppError(409, "MFA_ON", "Two-step sign-in is already on. Turn it off first to set it up again.");
     const secret = authenticator.generateSecret();
-    await prisma.user.update({ where: { id: ctx.user.id }, data: { mfaSecret: encryptSecret(secret), mfaEnabled: false } });
+    const started = await prisma.user.updateMany({ where: { id: ctx.user.id, mfaEnabled: false }, data: { mfaSecret: encryptSecret(secret) } });
+    if (!started.count) throw alreadyOn();
     return NextResponse.json({ data: { secret, uri: authenticator.keyuri(ctx.user.email, "Lumen PMO", secret) } });
   } catch (e) { return errorResponse(e); }
 }
@@ -54,10 +57,14 @@ export async function PATCH(req: NextRequest) {
   try {
     checkOrigin(req);
     const ctx = await requireCtx();
+    if (!rateLimit(`mfa-on:${ctx.user.id}`, 10, 15 * 60_000)) throw new AppError(429, "RATE_LIMITED", "Too many attempts, try again later");
     const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(await req.json());
     const u = await prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+    if (u.mfaEnabled) throw alreadyOn(); // this page must not tell whether a code for the active secret is right
     if (!u.mfaSecret || !authenticator.check(code, decryptSecret(u.mfaSecret))) throw new AppError(401, "BAD_CODE", "Invalid code");
-    await prisma.user.update({ where: { id: u.id }, data: { mfaEnabled: true } });
+    const enabled = await prisma.user.updateMany({ where: { id: u.id, mfaEnabled: false, mfaSecret: u.mfaSecret }, data: { mfaEnabled: true } });
+    if (!enabled.count) throw new AppError(401, "BAD_CODE", "Invalid code");
+    await prisma.session.deleteMany({ where: { userId: u.id, id: { not: ctx.sessionId } } }); // they were opened with the password alone
     await audit({ workspaceId: ctx.workspaceId, userId: u.id, eventType: "auth.mfa_enabled", entityType: "User", entityId: u.id, ip: ctx.ip });
     return NextResponse.json({ data: { ok: true } });
   } catch (e) { return errorResponse(e); }

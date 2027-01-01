@@ -11,7 +11,7 @@ export default async function TeamPage({ params }: { params: Promise<{ key: stri
   const p = await loadProject(ctx, (await params).key, { allowArchived: true });
   const [members, wsMembers, allocations, teams] = await Promise.all([
     prisma.projectMember.findMany({ where: { projectId: p.id }, include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } } }),
-    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, user: { isActive: true } }, include: { user: { select: { id: true, name: true } }, role: { select: { name: true } } } }),
+    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, isActive: true }, include: { user: { select: { id: true, name: true } }, role: { select: { name: true } } } }),
     prisma.resourceAllocation.findMany({ where: { projectId: p.id }, include: { resource: { select: { name: true, jobTitle: true } } }, orderBy: { startDate: "asc" } }),
     prisma.team.findMany({ where: { workspaceId: ctx.workspaceId, members: { some: {} } }, select: { id: true, name: true, _count: { select: { members: true } } }, orderBy: { name: "asc" } }),
   ]);

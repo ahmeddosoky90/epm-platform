@@ -1,22 +1,30 @@
 import { prisma } from "../db";
 import { requirePermission, type Ctx } from "../auth";
-import { badRequest, conflict, forbidden, notFound } from "../errors";
-import { ARCHIVED, loadProject, projectScope } from "./access";
+import { badRequest, conflict, notFound } from "../errors";
+import { assertProjectContributor, loadProject, projectScope } from "./access";
 import { audit } from "../audit";
 import { D, sum } from "../calc/money";
+import { MAX_SPRINT_DAYS } from "../calc/agile";
+import { withinDays } from "../validation";
+
+function checkDates(start?: Date | null, end?: Date | null) {
+  if (!start || !end) return;
+  if (end <= start) throw badRequest("End date must be after start date");
+  if (!withinDays(start, end, MAX_SPRINT_DAYS)) throw badRequest("A sprint can last one year at most");
+}
 
 export async function loadSprint(ctx: Ctx, id: string) {
   const s = await prisma.sprint.findFirst({ where: { id, project: projectScope(ctx) }, include: { project: true } });
   if (!s) throw notFound("Sprint");
-  if (s.project.archivedAt) throw forbidden(ARCHIVED); // every caller is about to change the sprint
+  await assertProjectContributor(ctx, s.projectId); // every caller is about to change the sprint
   return s;
 }
 
 export async function createSprint(ctx: Ctx, projectKey: string, input: { name?: string; goal?: string; startDate?: Date; endDate?: Date; capacityPoints?: number }) {
   requirePermission(ctx, "agile:manage");
   const p = await loadProject(ctx, projectKey);
-  if (p.archivedAt) throw badRequest("Project is archived");
-  if (input.startDate && input.endDate && input.endDate <= input.startDate) throw badRequest("End date must be after start date");
+  await assertProjectContributor(ctx, p.id);
+  checkDates(input.startDate, input.endDate);
   const n = await prisma.sprint.count({ where: { projectId: p.id } });
   return prisma.sprint.create({ data: { projectId: p.id, name: input.name || `${p.key} Sprint ${n + 1}`, goal: input.goal, startDate: input.startDate, endDate: input.endDate, capacityPoints: input.capacityPoints != null ? D(input.capacityPoints) : null } });
 }
@@ -25,7 +33,7 @@ export async function startSprint(ctx: Ctx, id: string, input: { startDate: Date
   requirePermission(ctx, "agile:manage");
   const s = await loadSprint(ctx, id);
   if (s.state !== "FUTURE") throw badRequest("Only a future sprint can be started");
-  if (input.endDate <= input.startDate) throw badRequest("End date must be after start date");
+  checkDates(input.startDate, input.endDate);
   if (await prisma.sprint.findFirst({ where: { projectId: s.projectId, state: "ACTIVE" } })) throw conflict("Another sprint is already active in this project");
   const issues = await prisma.issue.findMany({ where: { sprintId: id, deletedAt: null }, include: { status: true } });
   if (!issues.length) throw badRequest("Add issues to the sprint before starting it");
@@ -45,7 +53,7 @@ export async function editSprint(ctx: Ctx, id: string, b: { name?: string; goal?
   requirePermission(ctx, "agile:manage");
   const s = await loadSprint(ctx, id);
   if (s.state === "CLOSED" || s.state === "CANCELLED") throw badRequest(`This sprint is ${s.state.toLowerCase()} and can no longer be edited`);
-  if (b.endDate && s.startDate && b.endDate <= s.startDate) throw badRequest("End date must be after start date");
+  if (b.endDate) checkDates(s.startDate, b.endDate);
   const u = await prisma.sprint.update({ where: { id }, data: { name: b.name, goal: b.goal, endDate: b.endDate, capacityPoints: b.capacityPoints === undefined ? undefined : b.capacityPoints === null ? null : D(b.capacityPoints) } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "sprint.updated", entityType: "Sprint", entityId: id, before: { name: s.name, endDate: s.endDate }, after: b, ip: ctx.ip });
   return u;

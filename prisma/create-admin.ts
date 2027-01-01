@@ -3,7 +3,7 @@
  * Safe to run again: an existing user with ADMIN_EMAIL gets platform-admin rights and the Head of PMO
  * role. No demo data is created or removed.
  *   ADMIN_EMAIL=… [ADMIN_PASSWORD=…] [ADMIN_NAME=…] [WORKSPACE_NAME=…] [ONLY_IF_NO_USERS=true] npx tsx prisma/create-admin.ts
- * Without ADMIN_PASSWORD the account gets an unusable random password and a 72-hour "set your password"
+ * Without ADMIN_PASSWORD the account, new or existing, gets an unusable random password and a 72-hour "set your password"
  * link is emailed (needs outgoing email). The link is never printed, so CI logs stay safe to share.
  */
 import { PrismaClient } from "@prisma/client";
@@ -46,14 +46,17 @@ async function main() {
   const passwordHash = await bcrypt.hash(password || randomToken(32), 12);
   const user = await prisma.user.upsert({
     where: { email },
-    create: { email, name: process.env.ADMIN_NAME?.trim() || "Administrator", passwordHash, isPlatformAdmin: true, jobTitle: "Head of PMO" },
-    update: { ...(password ? { passwordHash, passwordChangedAt: new Date() } : {}), isPlatformAdmin: true, isActive: true, failedLogins: 0, lockedUntil: null },
+    create: { email, name: process.env.ADMIN_NAME?.trim() || "Administrator", passwordHash, isPlatformAdmin: true, jobTitle: "Head of PMO", homeWorkspaceId: ws.id },
+    update: { passwordHash, passwordChangedAt: new Date(), isPlatformAdmin: true, failedLogins: 0, lockedUntil: null },
   });
   await prisma.workspaceMember.upsert({
     where: { workspaceId_userId: { workspaceId: ws.id, userId: user.id } },
     create: { workspaceId: ws.id, userId: user.id, roleId: role.id },
-    update: { roleId: role.id },
+    update: { roleId: role.id, isActive: true },
   });
+  // Whoever held the account before is signed out, and links sent earlier stop working
+  await prisma.session.deleteMany({ where: { userId: user.id } });
+  await prisma.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } });
   if (!password) {
     const token = randomToken();
     await prisma.passwordResetToken.create({ data: { id: sha256(token), userId: user.id, expiresAt: new Date(Date.now() + 72 * 3600_000) } });

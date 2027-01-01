@@ -45,7 +45,7 @@ Many networks in Egypt cannot connect to Render's addresses (measured on 2026-12
 - Setup: create a free Cloudflare account, open **Workers & Pages** once so the account gets its `workers.dev` name, create an API token with the **Edit Cloudflare Workers** permissions, and save it as the `CLOUDFLARE_API_TOKEN` secret and the account ID as `CLOUDFLARE_ACCOUNT_ID`.
 - The address is https://pmo.adosoky.workers.dev. It is also `APP_URL_OVERRIDE` in `deploy.yml` and `ops.yml`, so emailed links use it. The Render address keeps working for networks that can reach it.
 - `edge.yml` publishes the Worker after each successful deploy. `/edge-check` on its address answers without contacting Render, which shows whether a network can reach Cloudflare.
-- The Worker passes on the visitor's address and the public host name. The app trusts them only with `EDGE_PROXY_KEY`, which is generated on Render and copied to the Worker by `edge.yml`.
+- The Worker passes on the visitor's address and the public host name. The app trusts them only with `EDGE_PROXY_KEY`, which is generated on Render and copied to the Worker by `edge.yml`. To replace it, run `ops.yml` with `rotate-edge-key` and then `deploy.yml`.
 
 ## Workflows
 
@@ -54,7 +54,7 @@ Many networks in Egypt cannot connect to Render's addresses (measured on 2026-12
 | `ci.yml` | Every pull request and push to `main` | Typecheck, migrate and seed a throwaway Postgres, tests, build |
 | `deploy.yml` | Push to `main`, or run by hand | Migrate Supabase → create the bucket if needed → create or update the Render service and its settings → deploy this commit and wait for `/api/health` → full health check → create the first administrator if there are no users yet |
 | `cron.yml` | Every 10 minutes; reminders at minute 7 of each hour | Health ping (keeps the free service awake and the Supabase project active), `POST /api/jobs/reminders` |
-| `ops.yml` | By hand | `status`, `health` (results without details), `logs` (outline only; messages are in the [system log](OPERATIONS.md)), `restart`, `rollback`, `migrate`, `sync-settings`, `admin-access` (reset the admin's password from `ADMIN_PASSWORD`, or email a set-password link) |
+| `ops.yml` | By hand | `status`, `health` (results without details), `logs` (outline only; messages are in the [system log](OPERATIONS.md)), `restart`, `rollback`, `migrate`, `sync-settings`, `rotate-edge-key`, `admin-access` (reset the admin's password from `ADMIN_PASSWORD`, or email a set-password link) |
 | `backup.yml` | Nightly 01:40 UTC, or by hand | `pg_dump` encrypted with `BACKUP_PASSPHRASE`, kept 30 days as an artifact |
 
 The repository is public, so Actions logs are public. The scripts mask every secret, never print set-password links, and redact emails, IP addresses and tokens from app logs.

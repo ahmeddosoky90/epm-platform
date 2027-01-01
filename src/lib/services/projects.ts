@@ -5,7 +5,7 @@ import { requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
 import { nextFree } from "../unique";
 import { badRequest, conflict, forbidden } from "../errors";
-import { amount, isRealDate, patchOf } from "../validation";
+import { amount, currencyCode, isRealDate, patchOf } from "../validation";
 import { suggestProjectKey } from "../calc/workflow";
 import { loadProject } from "./access";
 import { createDefaultBoards } from "./bootstrap";
@@ -33,7 +33,7 @@ export const projectCreateSchema = z.object({
   templateId: z.string().uuid().optional(),
   startDate: optDate,
   plannedEndDate: optDate,
-  currency: z.string().length(3).optional(),
+  currency: currencyCode.optional(),
   approvedBudget: money.optional(),
   capexBudget: money.optional(),
   opexBudget: money.optional(),
@@ -71,7 +71,7 @@ async function checkRefs(tx: Tx, ws: string, d: { portfolioId?: string | null; p
     if (d.portfolioId && pg.portfolioId !== d.portfolioId) throw badRequest(pg.portfolioId ? "The program belongs to a different portfolio" : "The program is not in the selected portfolio");
     portfolioId = pg.portfolioId;
   }
-  if (d.managerId && !(await tx.workspaceMember.findFirst({ where: { workspaceId: ws, userId: d.managerId } }))) throw badRequest("Project manager must be a workspace member");
+  if (d.managerId && !(await tx.workspaceMember.findFirst({ where: { workspaceId: ws, userId: d.managerId, isActive: true } }))) throw badRequest("Project manager must be a workspace member");
   return portfolioId;
 }
 
@@ -129,7 +129,7 @@ async function applyTemplate(tx: Tx, ctx: Ctx, projectId: string, templateId: st
 
 export async function updateProject(ctx: Ctx, idOrKey: string, patch: z.infer<typeof projectUpdateSchema>) {
   const p = await loadProject(ctx, idOrKey, { write: true });
-  const touchesMoney = ["approvedBudget", "capexBudget", "opexBudget"].some((k) => k in patch);
+  const touchesMoney = ["approvedBudget", "capexBudget", "opexBudget", "currency"].some((k) => k in patch);
   if (touchesMoney) { requirePermission(ctx, "finance:edit"); checkBudget({ approvedBudget: patch.approvedBudget ?? p.approvedBudget, capexBudget: patch.capexBudget ?? p.capexBudget, opexBudget: patch.opexBudget ?? p.opexBudget }); }
   const after = <K extends "startDate" | "plannedEndDate" | "actualStartDate" | "actualEndDate">(k: K) => (patch[k] !== undefined ? patch[k] : p[k]);
   if ((patch.startDate !== undefined || patch.plannedEndDate !== undefined) && after("startDate") && after("plannedEndDate") && after("plannedEndDate")! < after("startDate")!) throw badRequest("Planned end date is before start date");
@@ -137,8 +137,11 @@ export async function updateProject(ctx: Ctx, idOrKey: string, patch: z.infer<ty
   if (patch.lifecycleStageId) {
     const st = await prisma.lifecycleStage.findFirst({ where: { id: patch.lifecycleStageId, workspaceId: ctx.workspaceId } });
     if (!st) throw badRequest("Unknown lifecycle stage");
-    if (st.requiresApproval && !ctx.permissions.includes("*") && !ctx.permissions.includes("governance:approve")) {
-      throw forbidden(`Moving to "${st.name}" requires governance approval rights`);
+    if (!ctx.permissions.includes("*") && !ctx.permissions.includes("governance:approve")) {
+      // Stages that need approval cannot be jumped over either
+      const cur = p.lifecycleStageId ? await prisma.lifecycleStage.findUnique({ where: { id: p.lifecycleStageId } }) : null;
+      const gated = st.id === p.lifecycleStageId ? null : st.requiresApproval ? st : await prisma.lifecycleStage.findFirst({ where: { workspaceId: ctx.workspaceId, requiresApproval: true, sortOrder: { gt: cur?.sortOrder ?? -1, lt: st.sortOrder } }, orderBy: { sortOrder: "asc" } });
+      if (gated) throw forbidden(`Moving to "${gated.name}" requires governance approval rights`);
     }
   }
   return prisma.$transaction(async (tx) => {

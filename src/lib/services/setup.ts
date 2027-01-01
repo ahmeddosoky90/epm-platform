@@ -6,7 +6,7 @@ import { requirePermission, type Ctx } from "../auth";
 import { audit, auditMany } from "../audit";
 import { nextFree } from "../unique";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
-import { isoDate } from "../validation";
+import { currencyCode, isoDate } from "../validation";
 import { assertProjectContributor, loadProject } from "./access";
 import { bootstrapWorkspace } from "./bootstrap";
 import { placeStatus } from "../calc/board-columns";
@@ -18,7 +18,7 @@ const day = isoDate.transform((v) => new Date(v + "T00:00:00Z"));
 
 export const workspaceSchema = z.object({
   name: z.string().trim().min(2).max(80), description: z.string().max(500).optional(),
-  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Use a 3-letter currency code such as EGP").default("EGP"),
+  currency: currencyCode.default("EGP"),
   timezone: z.string().max(60).default("Africa/Cairo").refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }, "Unknown time zone"),
 });
 /** Super users can open a new, empty workspace. They become its Head of PMO; nobody else is a member yet. */
@@ -184,7 +184,7 @@ export async function deleteVersion(ctx: Ctx, id: string) {
 /** Adds everyone in a team to a project. People who already have a project role keep it. */
 export async function addTeamToProject(ctx: Ctx, project: string, teamId: string, projectRole: string) {
   const p = await loadProject(ctx, project, { write: true });
-  const team = await prisma.team.findFirst({ where: { id: teamId, workspaceId: ctx.workspaceId }, include: { members: { where: { user: { isActive: true, memberships: { some: { workspaceId: ctx.workspaceId } } } } } } });
+  const team = await prisma.team.findFirst({ where: { id: teamId, workspaceId: ctx.workspaceId }, include: { members: { where: { user: { memberships: { some: { workspaceId: ctx.workspaceId, isActive: true } } } } } } });
   if (!team) throw notFound("Team");
   const r = await prisma.projectMember.createMany({ data: team.members.map((m) => ({ projectId: p.id, userId: m.userId, projectRole })), skipDuplicates: true });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "project.team_added", entityType: "Project", entityId: p.id, after: { team: team.name, projectRole, added: r.count }, ip: ctx.ip });

@@ -9,6 +9,7 @@ import { isRealDate } from "../validation";
 import { criticalPath, linkCreatesCycle, rollUp } from "../calc/schedule";
 import { parseMspdi, parentsByOutline, buildMspdi, MspdiError } from "../msproject/mspdi";
 import { loadProject } from "./access";
+import { lockProject } from "./governance";
 import { workspaceCalendar } from "./resources";
 
 const DAY = 86400000;
@@ -85,17 +86,21 @@ export async function updateTask(ctx: Ctx, taskId: string, b: z.infer<typeof tas
   const t = await loadTask(ctx, taskId);
   const start = b.start ?? t.start, finish = b.finish ?? t.finish;
   if (finish < start) throw badRequest("Finish is before start");
-  if (b.parentId) {
-    if (b.parentId === t.id) throw badRequest("A task cannot be its own parent");
-    const par = await prisma.planTask.findFirst({ where: { id: b.parentId, projectId: t.projectId } });
-    if (!par) throw badRequest("Unknown parent task");
-    const parentOf = new Map((await prisma.planTask.findMany({ where: { projectId: t.projectId }, select: { id: true, parentId: true } })).map((x) => [x.id, x.parentId]));
-    for (let cur = par.parentId; cur; cur = parentOf.get(cur) ?? null) if (cur === t.id) throw badRequest("That would make the task its own ancestor");
-  }
-  const u = await prisma.planTask.update({ where: { id: taskId }, data: {
-    ...b, ...(b.workHours !== undefined ? { workHours: D(b.workHours) } : {}),
-    ...(b.start || b.finish ? { durationDays: D(Math.round((finish.getTime() - start.getTime()) / DAY)) } : {}),
-  } });
+  const u = await prisma.$transaction(async (tx) => {
+    if (b.parentId) {
+      await lockProject(tx, t.projectId); // two moves at the same moment could each be fine and together make a loop
+      if (b.parentId === t.id) throw badRequest("A task cannot be its own parent");
+      const par = await tx.planTask.findFirst({ where: { id: b.parentId, projectId: t.projectId } });
+      if (!par) throw badRequest("Unknown parent task");
+      const parentOf = new Map((await tx.planTask.findMany({ where: { projectId: t.projectId }, select: { id: true, parentId: true } })).map((x) => [x.id, x.parentId]));
+      const seen = new Set<string>();
+      for (let cur: string | null = par.id; cur && !seen.has(cur); cur = parentOf.get(cur) ?? null) { if (cur === t.id) throw badRequest("That would make the task its own ancestor"); seen.add(cur); }
+    }
+    return tx.planTask.update({ where: { id: taskId }, data: {
+      ...b, ...(b.workHours !== undefined ? { workHours: D(b.workHours) } : {}),
+      ...(b.start || b.finish ? { durationDays: D(Math.round((finish.getTime() - start.getTime()) / DAY)) } : {}),
+    } });
+  });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "plan.task_updated", entityType: "Project", entityId: t.projectId, before: { task: t.name, start: t.start, finish: t.finish, percentComplete: t.percentComplete }, after: b, ip: ctx.ip });
   return u;
 }
@@ -148,13 +153,12 @@ export async function importMspdi(ctx: Ctx, projectKey: string, xml: string, fil
     const idByUid = new Map(existing.map((t) => [t.externalUid!, t.id]));
     const known = new Set(idByUid.values());
     for (const t of parsed.tasks) if (!idByUid.has(t.uid)) idByUid.set(t.uid, randomUUID());
-    // By id, so a UID that the file lists twice ends as one task with the later values
-    const rows = new Map(parsed.tasks.map((t, i) => [idByUid.get(t.uid)!, {
+    const rows = parsed.tasks.map((t, i) => ({
       id: idByUid.get(t.uid)!, name: t.name, wbs: t.wbs, outlineLevel: t.outlineLevel, start: t.start, finish: t.finish, durationDays: t.durationDays, percentComplete: Math.round(t.percentComplete),
       isMilestone: t.isMilestone, isSummary: t.isSummary, workHours: t.workHours, resourceNames: t.resourceNames, sortOrder: (i + 1) * 10,
       baselineStart: t.baselineStart, baselineFinish: t.baselineFinish, parentId: parents.get(t.uid) ? idByUid.get(parents.get(t.uid)!)! : null, externalUid: t.uid,
-    }]));
-    const fresh = [...rows.values()].filter((r) => !known.has(r.id)), changed = [...rows.values()].filter((r) => known.has(r.id));
+    }));
+    const fresh = rows.filter((r) => !known.has(r.id)), changed = rows.filter((r) => known.has(r.id));
     await tx.planTask.createMany({ data: fresh.map((r) => ({ ...r, projectId: p.id })) });
     if (changed.length) await tx.$executeRaw`UPDATE "PlanTask" t SET "name" = r."name", "wbs" = r."wbs", "outlineLevel" = r."outlineLevel", "start" = r."start", "finish" = r."finish", "durationDays" = r."durationDays",
       "percentComplete" = r."percentComplete", "isMilestone" = r."isMilestone", "isSummary" = r."isSummary", "workHours" = r."workHours", "resourceNames" = r."resourceNames", "sortOrder" = r."sortOrder",
@@ -180,10 +184,10 @@ export async function importMspdi(ctx: Ctx, projectKey: string, xml: string, fil
 
 export async function exportMspdi(ctx: Ctx, projectKey: string) {
   const { project, tasks, deps } = await getPlan(ctx, projectKey);
-  const uid = new Map(tasks.map((t, i) => [t.id, i + 1]));
+  const uid = new Map(tasks.map((t, i) => [t.id, i + 1])), predecessors = Map.groupBy(deps, (d) => d.successorId);
   return { name: project.key, xml: buildMspdi({ name: project.name, start: project.startDate }, tasks.map((t) => ({
     uid: uid.get(t.id)!, name: t.name, wbs: t.wbs, outlineLevel: t.outlineLevel, start: t.start, finish: t.finish, durationDays: t.durationDays, percentComplete: t.percentComplete,
     isMilestone: t.isMilestone, isSummary: t.isSummary, workHours: t.workHours, baselineStart: t.baselineStart, baselineFinish: t.baselineFinish,
-    preds: deps.filter((d) => d.successorId === t.id).map((d) => ({ uid: uid.get(d.predecessorId)!, type: d.type, lagDays: d.lagDays })),
+    preds: (predecessors.get(t.id) ?? []).map((d) => ({ uid: uid.get(d.predecessorId)!, type: d.type, lagDays: d.lagDays })),
   }))) };
 }

@@ -7,12 +7,14 @@
  *   node scripts/render.mjs health           full health report: names and results only, because the output is public
  *   node scripts/render.mjs logs [n]         last n app log lines (who, when, what and the error reference; messages stay in the SystemLog table)
  *   node scripts/render.mjs restart | rollback
+ *   node scripts/render.mjs rotate-edge-key  new EDGE_PROXY_KEY, used from the next deploy on (run the deploy workflow afterwards)
  *   node scripts/render.mjs export-env [--optional] KEY…  write the service's values for KEY… to $GITHUB_ENV (masked);
  *                                        --optional sets RENDER_NOT_READY=true instead of failing before the first deploy
  *
  * Inputs (env): RENDER_API_KEY, and for `sync`: SUPABASE_DB_URL, STORAGE_S3_ACCESS_KEY, STORAGE_S3_SECRET_KEY,
  * and optionally BREVO_API_KEY + MAIL_FROM (email). Secrets the app needs but nobody has to type (APP_ENCRYPTION_KEY, CRON_SECRET,
  * BACKUP_PASSPHRASE, EDGE_PROXY_KEY, HEALTH_TOKEN) are generated once and kept on the Render service; later syncs never change them.
+ * Only EDGE_PROXY_KEY can be replaced: stored passwords and backups cannot be read without the others.
  * Nothing secret is printed: every value is masked in the Actions log before use.
  */
 import { randomBytes } from "node:crypto";
@@ -267,6 +269,14 @@ async function rollback() {
   await health(svc.serviceDetails?.url);
 }
 
+/** The running app keeps the old key until the next deploy, and edge.yml then gives the new one to the Worker. */
+async function rotateEdgeKey() {
+  const svc = await requireService(), value = randomBytes(36).toString("base64url");
+  mask(value);
+  await render("PUT", `/services/${svc.id}/env-vars/EDGE_PROXY_KEY`, { value });
+  console.log("New EDGE_PROXY_KEY stored on Render. Run the deploy workflow now.");
+}
+
 async function exportEnv(keys) {
   const optional = keys[0] === "--optional";
   if (optional) keys = keys.slice(1);
@@ -289,6 +299,6 @@ async function exportEnv(keys) {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-const commands = { sync, deploy: () => deploy(args[0]), status, health: fullHealth, logs: () => logs(args[0]), restart, rollback, "export-env": () => exportEnv(args) };
+const commands = { sync, deploy: () => deploy(args[0]), status, health: fullHealth, logs: () => logs(args[0]), restart, rollback, "rotate-edge-key": rotateEdgeKey, "export-env": () => exportEnv(args) };
 if (!commands[cmd]) die(`Unknown command "${cmd ?? ""}". Use: ${Object.keys(commands).join(", ")}`);
 await commands[cmd]();

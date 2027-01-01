@@ -67,13 +67,13 @@ async function main() {
   ];
   const U: Record<string, string> = {};
   for (const [email, name, title, role, dept] of people) {
-    const u = await prisma.user.create({ data: { email, name, jobTitle: title, passwordHash: hash, departmentId: depts[dept], isPlatformAdmin: false } });
+    const u = await prisma.user.create({ data: { email, name, jobTitle: title, passwordHash: hash, departmentId: depts[dept], isPlatformAdmin: false, homeWorkspaceId: ws.id } });
     U[email.split("@")[0]] = u.id;
     await prisma.workspaceMember.create({ data: { workspaceId: ws.id, userId: u.id, roleId: roles[role] } });
   }
   // A user only in the second workspace, for isolation tests/demos
   const ws2roles = Object.fromEntries((await prisma.role.findMany({ where: { workspaceId: ws2.id } })).map((r) => [r.key, r.id]));
-  const outsider = await prisma.user.create({ data: { email: "retail.pm@epm.local", name: "Retail PM", passwordHash: hash, jobTitle: "Project Manager" } });
+  const outsider = await prisma.user.create({ data: { email: "retail.pm@epm.local", name: "Retail PM", passwordHash: hash, jobTitle: "Project Manager", homeWorkspaceId: ws2.id } });
   await prisma.workspaceMember.create({ data: { workspaceId: ws2.id, userId: outsider.id, roleId: ws2roles.HEAD_OF_PMO } });
   for (const k of ["sarah.ahmed", "omar.khaled", "mona.farouk"]) await prisma.user.update({ where: { id: U[k] }, data: { managerId: U["layla.hassan"] } });
 

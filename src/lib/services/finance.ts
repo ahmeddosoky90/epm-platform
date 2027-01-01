@@ -58,9 +58,9 @@ export async function upsertBudgetLine(ctx: Ctx, projectKey: string, b: { id?: s
 }
 
 /** Labor cost from logged work × resource hourly rate (BRD 11.3). */
-export async function laborCosts(projectId: string) {
+export async function laborCosts(workspaceId: string, projectId: string) {
   const logs = await prisma.workLog.groupBy({ by: ["userId"], where: { issue: { projectId } }, _sum: { minutes: true } });
-  const res = await prisma.resource.findMany({ where: { userId: { in: logs.map((l) => l.userId) } } });
+  const res = await prisma.resource.findMany({ where: { workspaceId, userId: { in: logs.map((l) => l.userId) } } });
   const users = await prisma.user.findMany({ where: { id: { in: logs.map((l) => l.userId) } }, select: { id: true, name: true } });
   const rows = logs.map((l) => { const r = res.find((x) => x.userId === l.userId); const hours = D(l._sum.minutes ?? 0).dividedBy(60);
     return { name: users.find((u) => u.id === l.userId)?.name ?? "?", hours: hours.toDecimalPlaces(2), rate: r?.hourlyRate ?? null, cost: r ? laborCost(hours, r.hourlyRate) : null }; });

@@ -7,7 +7,7 @@ npm test              # Vitest: unit and integration (needs a migrated and seede
 npm run typecheck
 ```
 
-112 tests, all passing:
+169 tests, all passing:
 
 | File | Covers |
 | --- | --- |
@@ -19,6 +19,10 @@ npm run typecheck
 | `tests/unit/i18n.test.ts` | Arabic and English plurals, server-composed sentences, and that every translation keeps its values |
 | `tests/unit/log.test.ts` | System log: what is saved, request ids across awaits, removal of secrets and quoted data, behaviour when saving fails or floods |
 | `tests/integration/health.test.ts` | Health report: a working system, a missing column, a broken mail service; token check; finding an error by its reference; 30-day limit |
+| `tests/unit/security.test.ts` | Limits on dates, CSV, MS Project files and requests; the Cloudflare Worker only ever calls the app; crafted connections do not stop the server; export cells; mail server addresses; sign-in queue per address |
+| `tests/integration/security.test.ts` | Account control across workspaces, deactivation per workspace, stored secrets on a changed host, viewer role, budgets and rates without the finance right, database tables closed to other roles |
+| `tests/integration/sign-in.test.ts` | Sign-in, two-step sign-in, password change and password links |
+| `tests/integration/project-privacy.test.ts` | Links, notifications and reviews stay inside the projects a person can open; stages that need approval cannot be jumped over |
 | `tests/integration/setup-features.test.ts` | Milestones, versions, workflows, teams, workspaces, CSV import and notification preferences against the real database |
 | `tests/integration/query-count.test.ts` | No N+1 queries: bulk edits, CSV and plan import, moves, sprints, workflow changes, reminders and exports send the same number of SQL statements for 3 rows as for 15 |
 

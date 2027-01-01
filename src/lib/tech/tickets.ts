@@ -5,8 +5,9 @@ import crypto from "crypto";
  * full session, permission and audit context) issues them; the WebSocket server consumes them.
  * Both run in the same Node process (server.ts), so an in-memory map on globalThis is shared.
  * An RDP password typed by the user is held only here, in memory, for at most 30 seconds.
+ * `target` is the server the user saw; the session is refused if the connection points elsewhere by then.
  */
-type Ticket = { userId: string; workspaceId: string; connectionId: string; ip: string | null; expires: number; password?: string };
+type Ticket = { userId: string; sessionId: string; workspaceId: string; connectionId: string; target: string; ip: string | null; expires: number; password?: string };
 const g = globalThis as unknown as { __epmTickets?: Map<string, Ticket> };
 const store = (g.__epmTickets ??= new Map());
 

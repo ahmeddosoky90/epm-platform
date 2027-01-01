@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { isoDate } from "../validation";
+import { isoDate, withinDays } from "../validation";
 import { prisma } from "../db";
-import { requirePermission, type Ctx } from "../auth";
+import { can, requirePermission, type Ctx } from "../auth";
 import { audit } from "../audit";
 import { badRequest, notFound } from "../errors";
 import { capacityForPeriod, type Calendar } from "../calc/capacity";
@@ -16,9 +16,10 @@ export const resourceSchema = z.object({
   employmentType: z.enum(["Employee", "Contractor", "Vendor"]).default("Employee"), hourlyRate: dec.optional(), dailyRate: dec.optional(),
   hoursPerWeek: dec.optional(), managerName: z.string().max(120).nullable().optional(),
 });
+const MAX_PERIOD = [(a: { startDate: Date; endDate: Date }) => withinDays(a.startDate, a.endDate, 5 * 366), { message: "The period can be five years at most", path: ["endDate"] as PropertyKey[] }] as const;
 export const allocationSchema = z.object({ projectId: z.string().uuid(), percent: z.number().int().min(1).max(200), startDate: day, endDate: day, role: z.string().max(60).optional() })
-  .refine((a) => a.endDate >= a.startDate, { message: "End date is before start date", path: ["endDate"] });
-export const leaveSchema = z.object({ startDate: day, endDate: day, reason: z.string().max(200).optional() }).refine((a) => a.endDate >= a.startDate, { message: "End date is before start date", path: ["endDate"] });
+  .refine((a) => a.endDate >= a.startDate, { message: "End date is before start date", path: ["endDate"] }).refine(...MAX_PERIOD);
+export const leaveSchema = z.object({ startDate: day, endDate: day, reason: z.string().max(200).optional() }).refine((a) => a.endDate >= a.startDate, { message: "End date is before start date", path: ["endDate"] }).refine(...MAX_PERIOD);
 
 export async function workspaceCalendar(workspaceId: string): Promise<Calendar> {
   const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, include: { holidays: true } });
@@ -40,11 +41,12 @@ export async function capacityGrid(ctx: Ctx, months = 6, filter: { departmentId?
     const e = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i + 1, 0));
     return { label: s.toLocaleString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }), start: s, end: e };
   });
-  const rows = resources.map((r) => {
+  const rates = can(ctx, "finance:view");
+  const rows = resources.map(({ hourlyRate, dailyRate, ...r }) => {
     const leaves = r.leaves.map((l) => ({ start: l.startDate, end: l.endDate }));
     const active = r.allocations.filter((a) => !a.project.archivedAt && a.project.status !== "CANCELLED");
     const cells = buckets.map((b) => capacityForPeriod(b.start, b.end, cal, active, leaves));
-    return { ...r, cells, overallocated: cells.some((c) => c.overallocated), currentUtil: cells[0]?.utilisation ?? 0 };
+    return { ...r, hourlyRate: rates ? hourlyRate : null, dailyRate: rates ? dailyRate : null, cells, overallocated: cells.some((c) => c.overallocated), currentUtil: cells[0]?.utilisation ?? 0 };
   });
   return { buckets: buckets.map((b) => b.label), rows };
 }
@@ -68,6 +70,7 @@ export async function updateResource(ctx: Ctx, id: string, b: Partial<z.infer<ty
   requirePermission(ctx, "resource:manage");
   const before = await loadResource(ctx, id);
   if (b.departmentId && !(await prisma.department.findFirst({ where: { id: b.departmentId, workspaceId: ctx.workspaceId } }))) throw badRequest("Unknown department");
+  if (b.userId && !(await prisma.workspaceMember.findFirst({ where: { userId: b.userId, workspaceId: ctx.workspaceId } }))) throw badRequest("User is not a workspace member");
   const touchesRate = b.hourlyRate !== undefined || b.dailyRate !== undefined;
   if (touchesRate) requirePermission(ctx, "finance:edit");
   const r = await prisma.resource.update({ where: { id }, data: b });
@@ -93,7 +96,7 @@ export async function addAllocation(ctx: Ctx, resourceId: string, a: z.infer<typ
 export async function removeAllocation(ctx: Ctx, resourceId: string, allocationId: string) {
   requirePermission(ctx, "resource:manage");
   await loadResource(ctx, resourceId);
-  const a = await prisma.resourceAllocation.findFirst({ where: { id: allocationId, resourceId } });
+  const a = await prisma.resourceAllocation.findFirst({ where: { id: allocationId, resourceId, project: { AND: [projectScope(ctx), { archivedAt: null }] } } });
   if (!a) throw notFound("Allocation not found");
   await prisma.resourceAllocation.delete({ where: { id: a.id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "resource.deallocated", entityType: "Resource", entityId: resourceId, before: { projectId: a.projectId, percent: a.percent }, ip: ctx.ip });

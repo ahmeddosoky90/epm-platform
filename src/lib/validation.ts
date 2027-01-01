@@ -1,14 +1,23 @@
 /** Shared input rules. Every date, amount and partial update goes through these so the same mistake cannot reappear per route. */
 import { z } from "zod";
 
-/** True only for dates that exist (rejects 31 February and month 13). */
+/** Plans, charts and capacity are worked out day by day, so a date centuries away would keep the server busy for everyone. */
+const MIN_YEAR = 1970, MAX_YEAR = 2100;
+export const inDateRange = (d: Date) => d.getUTCFullYear() >= MIN_YEAR && d.getUTCFullYear() <= MAX_YEAR;
+/** True when two dates are at most this many days apart. */
+export const withinDays = (start: Date, end: Date, days: number) => end.getTime() - start.getTime() <= days * 86400000;
+
+/** True only for dates that exist (rejects 31 February and month 13) in a year people plan for. */
 export function isRealDate(v: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const d = new Date(v + "T00:00:00Z");
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  return !Number.isNaN(d.getTime()) && inDateRange(d) && d.toISOString().slice(0, 10) === v;
 }
 /** YYYY-MM-DD that exists in the calendar. */
 export const isoDate = z.string().refine(isRealDate, "Enter a real date (YYYY-MM-DD)");
+
+/** Anything else makes the browser and the server fail when they format an amount. */
+export const currencyCode = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Use a 3-letter currency code such as EGP");
 
 /** Largest amount accepted from users. Columns are Decimal(18,2), so this leaves room for currency conversion and totals. */
 export const MAX_AMOUNT = 999_999_999_999.99;

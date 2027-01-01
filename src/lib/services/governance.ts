@@ -10,7 +10,7 @@ import { notify } from "./notify";
 export const lockProject = (tx: Prisma.TransactionClient, projectId: string) => tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${projectId} FOR UPDATE`;
 
 async function usersWithRole(workspaceId: string, roleKey: string) {
-  const m = await prisma.workspaceMember.findMany({ where: { workspaceId, role: { key: roleKey }, user: { isActive: true } }, select: { userId: true } });
+  const m = await prisma.workspaceMember.findMany({ where: { workspaceId, role: { key: roleKey }, isActive: true }, select: { userId: true } });
   return m.map((x) => x.userId);
 }
 
@@ -49,7 +49,7 @@ export async function submitGate(ctx: Ctx, gateId: string) {
     const u = await tx.projectGate.update({ where: { id: gate.id }, data: { status: "IN_REVIEW", submittedAt: new Date(), decidedAt: null } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "governance.gate_submitted", entityType: "ProjectGate", entityId: gate.id, after: { project: gate.project.key, stage: gate.stage.name }, ip: ctx.ip }, tx);
     const first = gate.stage.approverRoles[0];
-    if (first) await notify({ userIds: await usersWithRole(ctx.workspaceId, first), kind: "approval", title: `Approval needed: ${gate.project.key} · ${gate.stage.name}`, link: "/governance", dedupeKey: `gate:${gate.id}:1:${Date.now()}` }, tx);
+    if (first) await notify({ userIds: await usersWithRole(ctx.workspaceId, first), projectId: gate.projectId, kind: "approval", title: `Approval needed: ${gate.project.key} · ${gate.stage.name}`, link: "/governance", dedupeKey: `gate:${gate.id}:1:${Date.now()}` }, tx);
     return u;
   });
 }
@@ -58,7 +58,7 @@ export async function submitGate(ctx: Ctx, gateId: string) {
 export function canDecide(ctx: Ctx, a: { approverRole: string; approverId: string | null; delegatedFromId: string | null }, project: { managerId: string | null }) {
   if (ctx.permissions.includes("*")) return true;
   if (a.delegatedFromId && a.approverId === ctx.user.id) return true;
-  if (a.approverRole === "PROJECT_MANAGER") return project.managerId === ctx.user.id || (ctx.roleKey === "PROJECT_MANAGER" && canManageProject(ctx, project));
+  if (a.approverRole === "PROJECT_MANAGER") return canManageProject(ctx, project) && (project.managerId === ctx.user.id || ctx.roleKey === "PROJECT_MANAGER");
   return ctx.roleKey === a.approverRole && can(ctx, "governance:approve");
 }
 
@@ -98,10 +98,10 @@ export async function decide(ctx: Ctx, approvalId: string, decision: "APPROVED" 
     }
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "approval.decided", entityType: a.gate ? "ProjectGate" : "ChangeRequest", entityId: a.gateId ?? a.changeRequestId, after: { step: a.step, role: a.approverRole, decision, comment, outcome }, ip: ctx.ip }, tx);
     const title = a.gate ? `${project.key} · ${a.gate.stage.name}` : `${project.key}-CR-${a.changeRequest!.number}`;
-    if (outcome) await notify({ userIds: [project.managerId, a.changeRequest?.requesterId], kind: "approval_done", title: `${title} ${outcome.toLowerCase()}`, body: comment, link: a.gate ? `/projects/${project.key}/governance` : `/projects/${project.key}/changes` }, tx);
+    if (outcome) await notify({ userIds: [project.managerId, a.changeRequest?.requesterId], projectId: project.id, kind: "approval_done", title: `${title} ${outcome.toLowerCase()}`, body: comment, link: a.gate ? `/projects/${project.key}/governance` : `/projects/${project.key}/changes` }, tx);
     else {
       const next = chain.find((x) => x.step === a.step + 1);
-      if (next) await notify({ userIds: await usersWithRole(ctx.workspaceId, next.approverRole), kind: "approval", title: `Approval needed: ${title}`, link: "/governance", dedupeKey: `appr:${next.id}` }, tx);
+      if (next) await notify({ userIds: await usersWithRole(ctx.workspaceId, next.approverRole), projectId: project.id, kind: "approval", title: `Approval needed: ${title}`, link: "/governance", dedupeKey: `appr:${next.id}` }, tx);
     }
     return { outcome };
   });
@@ -114,11 +114,11 @@ export async function delegate(ctx: Ctx, approvalId: string, toUserId: string) {
   if (!a || !project || project.workspaceId !== ctx.workspaceId || a.decision !== "PENDING" || a.supersededAt) throw notFound("Approval");
   if (project.archivedAt) throw forbidden(ARCHIVED);
   if (!canDecide(ctx, a, project)) throw forbidden("Only holders of the step's role can delegate it");
-  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: ctx.workspaceId, userId: toUserId } });
+  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: ctx.workspaceId, userId: toUserId, isActive: true } });
   if (!m) throw badRequest("Delegate must be a workspace member");
   await prisma.approval.update({ where: { id: a.id }, data: { approverId: toUserId, delegatedFromId: ctx.user.id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "approval.delegated", entityType: "Approval", entityId: a.id, after: { to: toUserId }, ip: ctx.ip });
-  await notify({ userIds: [toUserId], kind: "approval", title: `Approval delegated to you: ${project.key}`, link: "/governance" });
+  await notify({ userIds: [toUserId], projectId: project.id, kind: "approval", title: `Approval delegated to you: ${project.key}`, link: "/governance" });
   return { ok: true };
 }
 
@@ -132,7 +132,7 @@ export async function createChangeRequest(ctx: Ctx, projectKey: string, b: { tit
     const n = ((await tx.changeRequest.aggregate({ where: { projectId: p.id }, _max: { number: true } }))._max.number ?? 0) + 1;
     const cr = await tx.changeRequest.create({ data: { ...b, projectId: p.id, number: n, requesterId: ctx.user.id, status: "SUBMITTED", approvals: { create: chainRoles.map((r, i) => ({ step: i + 1, approverRole: r })) } } });
     await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "change.submitted", entityType: "ChangeRequest", entityId: cr.id, after: b, ip: ctx.ip }, tx);
-    await notify({ userIds: [p.managerId], excludeUserId: ctx.user.id, kind: "approval", title: `Change request ${p.key}-CR-${n} needs review`, body: b.title, link: `/projects/${p.key}/changes` }, tx);
+    await notify({ userIds: [p.managerId], projectId: p.id, excludeUserId: ctx.user.id, kind: "approval", title: `Change request ${p.key}-CR-${n} needs review`, body: b.title, link: `/projects/${p.key}/changes` }, tx);
     return cr;
   });
 }

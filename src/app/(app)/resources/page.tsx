@@ -19,7 +19,7 @@ export default async function ResourcesPage({ searchParams }: { searchParams: Pr
   const [grid, departments, members, projects, allSkills] = await Promise.all([
     capacityGrid(ctx, months, { departmentId: sp.dept, skill: sp.skill, q: sp.q }),
     prisma.department.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: { name: "asc" } }),
-    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, user: { isActive: true } }, include: { user: { select: { id: true, name: true } } } }),
+    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, isActive: true }, include: { user: { select: { id: true, name: true } } } }),
     prisma.project.findMany({ where: { AND: [projectScope(ctx), { archivedAt: null, status: { in: ["PROPOSED", "ACTIVE", "ON_HOLD"] } }] }, select: { id: true, key: true, name: true }, orderBy: { key: "asc" } }),
     prisma.resource.findMany({ where: { workspaceId: ctx.workspaceId }, select: { skills: true } }),
   ]);

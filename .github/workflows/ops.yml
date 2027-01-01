@@ -6,7 +6,7 @@ on:
       action:
         description: What to do
         type: choice
-        options: [status, health, logs, restart, rollback, migrate, sync-settings, admin-access]
+        options: [status, health, logs, restart, rollback, migrate, sync-settings, rotate-edge-key, admin-access]
         default: status
       lines:
         description: Log lines (for logs)
@@ -54,6 +54,9 @@ jobs:
       - name: sync-settings
         if: inputs.action == 'sync-settings'
         run: node scripts/render.mjs sync && node scripts/render.mjs restart
+      - name: rotate-edge-key
+        if: inputs.action == 'rotate-edge-key'
+        run: node scripts/render.mjs rotate-edge-key
       - name: admin-access
         if: inputs.action == 'admin-access'
         env:

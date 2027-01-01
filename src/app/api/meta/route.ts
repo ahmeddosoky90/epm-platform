@@ -7,7 +7,7 @@ export const GET = api(async (req, ctx) => {
   const projectId = req.nextUrl.searchParams.get("projectId");
   const [issueTypes, members, projects, sprints, epics, portfolios, programs, templates, customFields] = await Promise.all([
     prisma.issueType.findMany({ where: { workspaceId: ctx.workspaceId }, orderBy: [{ level: "desc" }, { name: "asc" }] }),
-    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, user: { isActive: true } }, include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } }, role: { select: { name: true } } }, orderBy: { user: { name: "asc" } } }),
+    prisma.workspaceMember.findMany({ where: { workspaceId: ctx.workspaceId, isActive: true }, include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } }, role: { select: { name: true } } }, orderBy: { user: { name: "asc" } } }),
     prisma.project.findMany({ where: { ...projectScope(ctx), archivedAt: null }, select: { id: true, key: true, name: true }, orderBy: { name: "asc" } }),
     projectId ? prisma.sprint.findMany({ where: { projectId, state: { in: ["FUTURE", "ACTIVE"] }, project: projectScope(ctx) }, select: { id: true, name: true, state: true } }) : [],
     projectId ? prisma.issue.findMany({ where: { projectId, deletedAt: null, type: { level: 3 }, project: projectScope(ctx) }, select: { id: true, key: true, summary: true } }) : [],

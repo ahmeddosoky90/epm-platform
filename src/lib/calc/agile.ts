@@ -1,6 +1,9 @@
 /** Agile metric calculations from persisted events (BRD 6.6). Pure functions → unit-testable. */
 export interface ScopeEvent { kind: "ADDED" | "REMOVED" | "COMPLETED" | "REOPENED"; points: number; at: Date }
 
+/** Longest sprint that can be planned or drawn. */
+export const MAX_SPRINT_DAYS = 366;
+
 const day = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 /** Daily burndown: remaining = scope - completed, with an ideal line. */
@@ -8,7 +11,7 @@ export function burndown(start: Date, end: Date, events: ScopeEvent[], until = n
   const out: { date: string; remaining: number | null; ideal: number; scope: number | null; completed: number | null }[] = [];
   const sorted = [...events].sort((a, b) => a.at.getTime() - b.at.getTime());
   const startDay = day(start), endDay = day(end);
-  const totalDays = Math.max(1, Math.round((endDay.getTime() - startDay.getTime()) / 86400000));
+  const totalDays = Math.min(MAX_SPRINT_DAYS, Math.max(1, Math.round((endDay.getTime() - startDay.getTime()) / 86400000)));
   // Scope at start = everything added on or before the start day
   const initialScope = sorted.filter((e) => day(e.at) <= startDay).reduce((a, e) => a + (e.kind === "ADDED" ? e.points : e.kind === "REMOVED" ? -e.points : 0), 0);
   for (let i = 0; i <= totalDays; i++) {

@@ -4,13 +4,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/client";
 import { useT } from "@/components/i18n";
 
+/** Only a page of this app: "//other.site" starts with a slash too but leads away. */
+const samePage = (next: string | null) => { const base = "http://local"; if (!next || !URL.canParse(next, base)) return "/"; const u = new URL(next, base); return u.origin === base ? u.pathname + u.search + u.hash : "/"; };
+
 export function LoginForm() {
   const tr = useT();
   const [mode, setMode] = useState<"login" | "mfa" | "forgot" | "sent">("login");
   const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [code, setCode] = useState("");
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const router = useRouter(); const sp = useSearchParams();
-  const next = sp.get("next")?.startsWith("/") ? sp.get("next")! : "/";
+  const next = samePage(sp.get("next"));
   const go = async (fn: () => Promise<void>) => { setBusy(true); setErr(null); try { await fn(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
 
   if (mode === "mfa") return (

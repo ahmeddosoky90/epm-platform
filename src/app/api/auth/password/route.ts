@@ -15,10 +15,13 @@ export const PUT = api(async (req, ctx) => {
   const errs = validatePassword(b.next);
   if (errs.length) throw new AppError(422, "WEAK_PASSWORD", `Password needs: ${errs.join(", ")}`);
   if (await verifyPassword(b.next, u.passwordHash)) throw new AppError(422, "SAME_PASSWORD", "Choose a password you have not just used");
-  await prisma.$transaction([
-    prisma.user.update({ where: { id: u.id }, data: { passwordHash: await hashPassword(b.next), passwordChangedAt: new Date() } }),
-    prisma.session.deleteMany({ where: { userId: u.id, id: { not: ctx.sessionId } } }),
-  ]);
+  const passwordHash = await hashPassword(b.next);
+  await prisma.$transaction(async (tx) => {
+    // Hashing takes a moment. If the password was reset meanwhile, this request must not undo that
+    const changed = await tx.user.updateMany({ where: { id: u.id, passwordHash: u.passwordHash, sessions: { some: { id: ctx.sessionId } } }, data: { passwordHash, passwordChangedAt: new Date() } });
+    if (!changed.count) throw new AppError(409, "PASSWORD_CHANGED", "Your password was changed somewhere else. Sign in again.");
+    await tx.session.deleteMany({ where: { userId: u.id, id: { not: ctx.sessionId } } });
+  });
   await audit({ workspaceId: ctx.workspaceId, userId: u.id, eventType: "auth.password_changed", entityType: "User", entityId: u.id, ip: ctx.ip });
   return { ok: true };
 });

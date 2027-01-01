@@ -1,3 +1,4 @@
+import { byName } from "@/lib/by-name";
 import Link from "next/link";
 import { pageCtx, pagePermission, can } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -28,7 +29,7 @@ async function Executive() {
   const fin = can(ctx, "finance:view"); const c = ctx.workspace.currency; const M = (x: unknown) => tr.money(x, c, "en", true);
   const byPortfolio = Object.values(s.projects.reduce<Record<string, { name: string; GREEN: number; AMBER: number; RED: number; Other: number }>>((a, p) => {
     const k = p.portfolio?.name ?? "Unassigned"; a[k] ??= { name: k, GREEN: 0, AMBER: 0, RED: 0, Other: 0 };
-    if (p.status === "ACTIVE") a[k][p.health as "GREEN"]++; else a[k].Other++; return a; }, {}));
+    if (p.status === "ACTIVE") a[k][p.health as "GREEN"]++; else a[k].Other++; return a; }, byName()));
   const delayed = s.projects.filter((p) => p.delayed || p.health === "RED");
   return (<>
     <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
@@ -58,7 +59,7 @@ async function Pmo() {
     prisma.changeRequest.groupBy({ by: ["status"], where: { project: { workspaceId: ctx.workspaceId } }, _count: true }),
   ]);
   const exByKind = Object.entries(gov.exceptions.reduce<Record<string, number>>((a, e) => { a[e.kind] = (a[e.kind] ?? 0) + 1; return a; }, {})).map(([name, value]) => ({ name, value }));
-  const stageCounts = Object.entries(gov.projects.reduce<Record<string, number>>((a, p) => { const k = p.lifecycleStage?.name ?? "—"; a[k] = (a[k] ?? 0) + 1; return a; }, {})).map(([name, value]) => ({ name, value }));
+  const stageCounts = Object.entries(gov.projects.reduce<Record<string, number>>((a, p) => { const k = p.lifecycleStage?.name ?? "—"; a[k] = (a[k] ?? 0) + 1; return a; }, byName())).map(([name, value]) => ({ name, value }));
   return (<>
     <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
       <Stat label={tr("Compliance")} value={`${gov.compliancePct}%`} tone={gov.compliancePct < 90 ? "#ff9f0a" : "#34c759"} />

@@ -35,10 +35,14 @@ export async function loadConnection(ctx: Ctx, id: string) {
 
 export async function saveConnection(ctx: Ctx, b: z.infer<typeof connectionSchema>, id?: string) {
   requirePermission(ctx, "tech:manage");
+  const cur = id ? await loadConnection(ctx, id) : null;
+  // A stored secret stays with the server it was entered for; otherwise anyone who may edit could send it to a server of their own
+  const moved = cur && (["host", "port", "username", "protocol", "authType"] as const).some((k) => cur[k] !== b[k]);
+  if (cur?.secretEnc && moved && !b.secret) throw badRequest("Enter the password or key again when you change the server, port, user name or sign-in method");
   const { secret, resetHostKey, ...rest } = b;
   const data = { ...rest, ...(secret ? { secretEnc: encryptSecret(secret) } : {}), ...(resetHostKey ? { hostKeySha256: null } : {}) };
   const c = id
-    ? await prisma.techConnection.update({ where: { id: (await loadConnection(ctx, id)).id }, data })
+    ? await prisma.techConnection.update({ where: { id: cur!.id }, data: { ...data, ...(moved ? { hostKeySha256: null } : {}) } })
     : await prisma.techConnection.create({ data: { ...data, workspaceId: ctx.workspaceId, createdById: ctx.user.id } });
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: id ? "tech.connection_updated" : "tech.connection_created", entityType: "TechConnection", entityId: c.id, after: { ...rest, secretChanged: !!secret, resetHostKey: !!resetHostKey }, ip: ctx.ip });
   return safe(c);
@@ -57,7 +61,7 @@ export async function terminalTicket(ctx: Ctx, id: string, password?: string) {
   const c = await loadConnection(ctx, id);
   if (c.protocol === "SFTP") throw badRequest("SFTP connections have no interactive session");
   if (c.protocol === "RDP" && !rdpEnabled()) throw badRequest("In-browser RDP needs the RDP gateway (guacd). Set GUACD_HOST, or use Download .rdp.");
-  return { ticket: issueTicket({ userId: ctx.user.id, workspaceId: ctx.workspaceId, connectionId: c.id, ip: ctx.ip, password: c.protocol === "RDP" ? password : undefined }) };
+  return { ticket: issueTicket({ userId: ctx.user.id, sessionId: ctx.sessionId, workspaceId: ctx.workspaceId, connectionId: c.id, target: `${c.host}:${c.port}`, ip: ctx.ip, password: c.protocol === "RDP" ? password : undefined }) };
 }
 
 /** A standard .rdp file for the user's own Remote Desktop client. Passwords are never written into it. */
@@ -73,24 +77,47 @@ export async function rdpFile(ctx: Ctx, id: string) {
 }
 
 // ───────── SFTP ─────────
+/** A file is held in memory on its way to the browser. */
+const SFTP_MAX_MB = 100;
 async function withSftp<T>(ctx: Ctx, id: string, fn: (s: SFTPWrapper) => Promise<T>) {
   const c = await loadConnection(ctx, id);
   if (c.protocol !== "SFTP" && c.protocol !== "SSH") throw badRequest("File browsing needs an SSH or SFTP connection");
   const { client } = await connectSsh(c);
+  // A remote server can break the protocol at any moment; without a listener that would end the whole process
+  const failed = new Promise<never>((_, rej) => { client.on("error", rej); client.once("close", () => rej(badRequest("The server closed the connection"))); });
+  failed.catch(() => {});
   try {
-    const sftp = await new Promise<SFTPWrapper>((res, rej) => client.sftp((e, s) => (e ? rej(e) : res(s))));
-    return await fn(sftp);
+    const sftp = await Promise.race([failed, new Promise<SFTPWrapper>((res, rej) => client.sftp((e, s) => (e ? rej(e) : res(s))))]);
+    return await Promise.race([failed, new Promise<T>((res, rej) => { sftp.on("error", rej); fn(sftp).then(res, rej); })]);
   } finally { client.end(); }
 }
 const clean = (p: string) => { const n = path.posix.normalize(p || "."); if (n.includes("\0")) throw badRequest("Bad path"); return n; };
 
+const SFTP_MAX_ENTRIES = 5_000;
+type Entry = { filename: string; attrs: { size: number; mtime: number; mode: number } };
+/** Read in batches: asked for everything at once, a server that never stops answering would fill the memory. */
+async function readFolder(s: SFTPWrapper, dir: string): Promise<Entry[]> {
+  const handle = await new Promise<Buffer>((res, rej) => s.opendir(dir, (e, h) => (e ? rej(badRequest(`Cannot open ${dir}: ${e.message}`)) : res(h))));
+  const out: Entry[] = [];
+  for (let batches = 0; ; batches++) {
+    const batch = await new Promise<Entry[] | null>((res, rej) => s.readdir(handle, (e, l) => (!e ? res(l as never) : (e as { code?: number }).code === 1 ? res(null) : rej(badRequest(`Cannot open ${dir}: ${e.message}`))))); // 1 = end of the list
+    if (!batch) break;
+    out.push(...batch);
+    if (out.length > SFTP_MAX_ENTRIES || batches > SFTP_MAX_ENTRIES) throw badRequest(`This folder has more than ${SFTP_MAX_ENTRIES} entries. Open it with a desktop SFTP client`);
+  }
+  s.close(handle, () => {});
+  return out;
+}
+
 export async function sftpList(ctx: Ctx, id: string, dir: string) {
   const d = clean(dir);
-  return withSftp(ctx, id, async (s) => {
+  const listing = await withSftp(ctx, id, async (s) => {
     const real = await new Promise<string>((res, rej) => s.realpath(d, (e, p) => (e ? rej(badRequest(e.message)) : res(p))));
-    const list = await new Promise<{ filename: string; attrs: { size: number; mtime: number; mode: number } }[]>((res, rej) => s.readdir(real, (e, l) => (e ? rej(badRequest(`Cannot open ${real}: ${e.message}`)) : res(l as never))));
+    const list = await readFolder(s, real);
     return { path: real, entries: list.filter((f) => f.filename !== "." && f.filename !== "..").map((f) => ({ name: f.filename, size: f.attrs.size, mtime: f.attrs.mtime * 1000, dir: (f.attrs.mode & 0o170000) === 0o040000 })).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)) };
   });
+  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "tech.sftp_list", entityType: "TechConnection", entityId: id, after: { folder: listing.path }, ip: ctx.ip });
+  return listing;
 }
 
 export async function sftpDownload(ctx: Ctx, id: string, file: string) {
@@ -98,9 +125,11 @@ export async function sftpDownload(ctx: Ctx, id: string, file: string) {
   const buf = await withSftp(ctx, id, (s) => new Promise<Buffer>((res, rej) => {
     s.stat(f, (e, st) => {
       if (e) return rej(badRequest(e.message));
-      if (st.size > 100 * 1024 * 1024) return rej(badRequest("Files over 100 MB must be transferred with a desktop SFTP client"));
-      const chunks: Buffer[] = []; const r = s.createReadStream(f);
-      r.on("data", (c: Buffer) => chunks.push(c)); r.on("end", () => res(Buffer.concat(chunks))); r.on("error", (x: Error) => rej(badRequest(x.message)));
+      const tooLarge = () => badRequest(`Files over ${SFTP_MAX_MB} MB must be transferred with a desktop SFTP client`);
+      if (!st.isFile()) return rej(badRequest("Only regular files can be downloaded"));
+      if (st.size > SFTP_MAX_MB * 1024 * 1024) return rej(tooLarge());
+      const chunks: Buffer[] = []; let size = 0; const r = s.createReadStream(f);
+      r.on("data", (c: Buffer) => { size += c.length; if (size > SFTP_MAX_MB * 1024 * 1024) { r.destroy(); rej(tooLarge()); } else chunks.push(c); }); r.on("end", () => res(Buffer.concat(chunks))); r.on("error", (x: Error) => rej(badRequest(x.message)));
     });
   }));
   await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "tech.sftp_download", entityType: "TechConnection", entityId: id, after: { file: f, bytes: buf.length }, ip: ctx.ip });
@@ -117,6 +146,11 @@ export async function sftpUpload(ctx: Ctx, id: string, dir: string, name: string
 /** Quick reachability/auth test (also pins the host key on first use). */
 export async function testConnection(ctx: Ctx, id: string) {
   const c = await loadConnection(ctx, id);
+  const result = await tryConnection(c);
+  await audit({ workspaceId: ctx.workspaceId, userId: ctx.user.id, eventType: "tech.connection_tested", entityType: "TechConnection", entityId: id, after: { host: c.host, ok: result.ok }, ip: ctx.ip });
+  return result;
+}
+async function tryConnection(c: Awaited<ReturnType<typeof loadConnection>>) {
   if (c.protocol === "RDP") {
     const net = await import("net");
     const ok = await new Promise<boolean>((res) => { const s = net.connect({ host: c.host, port: c.port, timeout: 5000 }, () => { s.destroy(); res(true); }); s.on("error", () => res(false)); s.on("timeout", () => { s.destroy(); res(false); }); });
