@@ -6,7 +6,7 @@ on:
       action:
         description: What to do
         type: choice
-        options: [status, logs, restart, rollback, migrate, sync-settings, admin-access]
+        options: [status, health, logs, restart, rollback, migrate, sync-settings, admin-access]
         default: status
       lines:
         description: Log lines (for logs)
@@ -36,6 +36,9 @@ jobs:
       - name: status
         if: inputs.action == 'status'
         run: node scripts/render.mjs status
+      - name: health
+        if: inputs.action == 'health'
+        run: node scripts/render.mjs health
       - name: logs
         if: inputs.action == 'logs'
         run: node scripts/render.mjs logs "${{ inputs.lines }}"

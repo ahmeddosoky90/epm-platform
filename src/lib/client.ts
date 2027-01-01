@@ -17,7 +17,7 @@ export async function apiFetch<T = unknown>(url: string, init: RequestInit & { j
     const e = payload?.error ?? {};
     const reasons = e.details?.reasons as string[] | undefined;
     const fieldErrs = e.details?.fieldErrors ? Object.entries(e.details.fieldErrors as Record<string, string[]>).map(([k, v]) => `${k}: ${v.join(", ")}`) : [];
-    throw new ApiError(res.status, e.code ?? "ERROR", [e.message ?? res.statusText, ...(reasons ?? []), ...fieldErrs].join(" — "), e.details);
+    throw new ApiError(res.status, e.code ?? "ERROR", [e.message ?? res.statusText, ...(e.requestId ? [`reference ${e.requestId}`] : []), ...(reasons ?? []), ...fieldErrs].join(" — "), e.details);
   }
   return payload?.data as T;
 }

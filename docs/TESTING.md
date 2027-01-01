@@ -7,7 +7,7 @@ npm test              # Vitest: unit and integration (needs a migrated and seede
 npm run typecheck
 ```
 
-72 tests, all passing:
+90 tests, all passing:
 
 | File | Covers |
 | --- | --- |
@@ -17,6 +17,8 @@ npm run typecheck
 | `tests/integration/authorization.test.ts` | Against the real database: workspace isolation for projects, issues, issue types and the audit log (404 rather than 403); member-only project visibility; PM write access only to their own projects; finance view and edit separation; issue creation by members but not executives; user and role administration restricted; escalation and self role-change guards; technical-portal permissions; credentials never returned |
 | `tests/unit/sit-fixes.test.ts` | Regression tests for the defects of the December 2026 SIT/UAT run |
 | `tests/unit/i18n.test.ts` | Arabic and English plurals, server-composed sentences, and that every translation keeps its values |
+| `tests/unit/log.test.ts` | System log: what is saved, request ids across awaits, removal of secrets and quoted data, behaviour when saving fails or floods |
+| `tests/integration/health.test.ts` | Health report: a working system, a missing column, a broken mail service; token check; finding an error by its reference; 30-day limit |
 | `tests/integration/setup-features.test.ts` | Milestones, versions, workflows, teams, workspaces, CSV import and notification preferences against the real database |
 
 The integration tests build the same `Ctx` that `getCtx()` builds, then call the service layer that the API routes use. They create temporary records and remove them at the end. One empty workspace stays, because the audit log is append-only.

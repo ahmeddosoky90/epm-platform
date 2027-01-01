@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError, ZodSchema } from "zod";
 import { Prisma } from "@prisma/client";
@@ -5,6 +6,7 @@ import { AppError, badRequest } from "./errors";
 import { requireCtx, type Ctx } from "./auth";
 import { rateLimit } from "./rate-limit";
 import { CLIENT_IP_HEADER } from "./client-ip";
+import { log, requestId } from "./log";
 
 type RouteCtx = { params: Promise<Record<string, string>> };
 type Handler = (req: NextRequest, ctx: Ctx, params: Record<string, string>) => Promise<unknown>;
@@ -44,7 +46,14 @@ export function checkOrigin(req: NextRequest) {
   }
 }
 
+/** True when the request carries `Authorization: Bearer <secret>`. Never true while the secret is not set. */
+export function hasBearer(req: NextRequest, secret: string | undefined) {
+  const given = Buffer.from(req.headers.get("authorization")?.replace(/^Bearer /, "") ?? ""), want = Buffer.from(secret ?? "");
+  return want.length > 0 && given.length === want.length && timingSafeEqual(given, want);
+}
+
 export function errorResponse(e: unknown) {
+  if (e instanceof AppError && e.status >= 500) log.warn("api.failed", { status: e.status, code: e.code }, e);
   if (e instanceof AppError) return NextResponse.json({ error: { code: e.code, message: e.message, details: e.details } }, { status: e.status });
   if (e instanceof ZodError) return NextResponse.json({ error: { code: "VALIDATION", message: "Invalid input", details: e.flatten() } }, { status: 422 });
   if (e instanceof Prisma.PrismaClientKnownRequestError) {
@@ -52,8 +61,8 @@ export function errorResponse(e: unknown) {
     if (e.code === "P2020" || e.code === "P2033") return NextResponse.json({ error: { code: "VALIDATION", message: "A number is too large" } }, { status: 422 });
     if (e.code === "P2025") return NextResponse.json({ error: { code: "NOT_FOUND", message: "Record not found" } }, { status: 404 });
   }
-  console.error("[api] unhandled", e);
-  return NextResponse.json({ error: { code: "INTERNAL", message: "Unexpected server error" } }, { status: 500 });
+  log.error("api.unhandled", {}, e);
+  return NextResponse.json({ error: { code: "INTERNAL", message: "Unexpected server error", requestId: requestId() } }, { status: 500 });
 }
 
 export async function body<T>(req: NextRequest, schema: ZodSchema<T>): Promise<T> {

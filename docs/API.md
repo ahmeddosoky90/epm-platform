@@ -18,6 +18,7 @@ Every endpoint is under `/api`, accepts and returns JSON, and authenticates with
 | 503 | Too many sign-ins at once; try again in a few seconds |
 | 502 | Upstream system failed (SSH, IMAP, SMTP) |
 
+- **Tracing:** every response has an `X-Request-Id` header. A 500 repeats it as `error.requestId`; search the system log for it.
 - **CSRF:** mutations sent with a foreign `Origin` are rejected.
 - **Identifiers:** `[id]` in project routes accepts the UUID or the project key (`MBM`). Issue routes accept the UUID or the issue key (`MBM-42`).
 - **Exports:** `?format=xlsx|csv`.
@@ -39,6 +40,8 @@ Every endpoint is under `/api`, accepts and returns JSON, and authenticates with
 | `POST /workspaces` | Create a workspace (super user) |
 | `GET /meta` | Issue types, priorities, users and statuses for forms |
 | `GET /health` | Health probe, no authentication |
+| `GET /health/details` | Full health report (health token or platform administrator); see [OPERATIONS.md](OPERATIONS.md) |
+| `POST /client-errors` | Browser errors, sent by the app to the system log |
 
 ## Projects, portfolios and governance
 
