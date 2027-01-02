@@ -20,7 +20,7 @@ Each check is `ok`, `warn` (works, needs attention), `fail`, `off` (not set up) 
 | File storage | Writes a small file and reads it back |
 | Email | The mail service accepts our sign-in or has its settings; messages that failed in 24 hours. Sends nothing. |
 | Public address | Opens `APP_URL` from outside, through Cloudflare |
-| Scheduled jobs | The reminders job ran in the last 24 hours |
+| Scheduled jobs | The hourly reminders job ran in the last 3 hours |
 | Remote desktop | `guacd` answers, when `GUACD_HOST` is set |
 | Settings | Needed environment variables are present |
 | Server | Memory, uptime, and how long the process was too busy to answer |
@@ -39,6 +39,21 @@ select net.http_get(
   headers := jsonb_build_object('Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'health_token')),
   timeout_milliseconds := 60000) as id;
 select status_code, content, error_msg from net._http_response where id = <id>;
+```
+
+## Scheduled jobs
+
+Supabase runs them with `pg_cron`, because GitHub starts scheduled workflows hours late. `scripts/supabase-setup.sql` defines them, and every deploy applies it.
+
+| Job | When | What it does |
+| --- | --- | --- |
+| `keep-lumen-pmo-awake` | Every 10 minutes | Calls `/api/health`, so the free Render service does not sleep |
+| `lumen-pmo-reminders` | Minute 7 of every hour | Calls `POST /api/jobs/reminders` with `CRON_SECRET` from Supabase Vault: due-date and approval reminders, and the clean-up of the system log |
+
+The answers of the last hours are in `net._http_response`. To run the reminders now, run the command stored in the job:
+
+```sql
+select command from cron.job where jobname = 'lumen-pmo-reminders';
 ```
 
 ## System log
