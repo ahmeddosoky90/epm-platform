@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type Project } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
 import { requirePermission, type Ctx } from "../auth";
@@ -9,6 +9,7 @@ import { amount, currencyCode, isRealDate, patchOf } from "../validation";
 import { suggestProjectKey } from "../calc/workflow";
 import { loadProject } from "./access";
 import { createDefaultBoards } from "./bootstrap";
+import { lockProject } from "./governance";
 
 type Tx = Prisma.TransactionClient;
 const optDate = z.string().refine((v) => isRealDate(v.slice(0, 10)) && !Number.isNaN(Date.parse(v)), "Enter a real date (YYYY-MM-DD)").nullable().optional().transform((v) => (v ? new Date(v) : v === null ? null : undefined));
@@ -59,6 +60,20 @@ async function uniqueKey(tx: Tx, workspaceId: string, base: string) {
 function checkBudget(b: { approvedBudget?: Prisma.Decimal | null; capexBudget?: Prisma.Decimal | null; opexBudget?: Prisma.Decimal | null }) {
   const split = new Prisma.Decimal(b.capexBudget ?? 0).plus(b.opexBudget ?? 0);
   if (split.greaterThan(b.approvedBudget ?? 0)) throw badRequest(`CAPEX plus OPEX (${split.toFixed(2)}) is more than the approved budget (${new Prisma.Decimal(b.approvedBudget ?? 0).toFixed(2)})`);
+}
+
+/**
+ * Once a project has started, its approved budget and end date change only when an approved change request is implemented.
+ * A project that started without them can still get its first ones. Returns the patch without the values that stay the same.
+ */
+function protectApproved(now: Project, patch: z.infer<typeof projectUpdateSchema>) {
+  if (now.status === "PROPOSED") return patch;
+  if (patch.status === "PROPOSED") throw badRequest("A project that has started cannot go back to proposed");
+  const { approvedBudget, currency, plannedEndDate, ...rest } = patch;
+  const day = (d: Date | null) => d?.toISOString().slice(0, 10), hasBudget = !now.approvedBudget.isZero();
+  if (hasBudget && ((approvedBudget && !approvedBudget.equals(now.approvedBudget)) || (currency && currency !== now.currency))) throw badRequest("The budget of this project is approved. Raise a change request to change it.");
+  if (now.plannedEndDate && plannedEndDate !== undefined && day(plannedEndDate) !== day(now.plannedEndDate)) throw badRequest("The end date of this project is approved. Raise a change request to change it.");
+  return { ...rest, ...(hasBudget ? {} : { approvedBudget, currency }), ...(now.plannedEndDate ? {} : { plannedEndDate }) };
 }
 
 /** Checks the references and returns the portfolio to store: a project in a program is always in the program's portfolio. */
@@ -145,6 +160,8 @@ export async function updateProject(ctx: Ctx, idOrKey: string, patch: z.infer<ty
     }
   }
   return prisma.$transaction(async (tx) => {
+    await lockProject(tx, p.id); // a change request implemented at the same moment is not overwritten with older values
+    patch = protectApproved(await tx.project.findUniqueOrThrow({ where: { id: p.id } }), patch);
     if (patch.portfolioId !== undefined || patch.programId !== undefined || patch.managerId) {
       // Choosing only a program moves the project into that program's portfolio; choosing only a portfolio must fit the current program
       const programId = patch.programId !== undefined ? patch.programId : p.programId;
