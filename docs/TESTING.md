@@ -23,6 +23,7 @@ npm run typecheck
 | `tests/integration/security.test.ts` | Account control across workspaces, deactivation per workspace, stored secrets on a changed host, viewer role, budgets and rates without the finance right, database tables closed to other roles |
 | `tests/integration/sign-in.test.ts` | Sign-in, two-step sign-in, password change and password links |
 | `tests/integration/project-privacy.test.ts` | Links, notifications and reviews stay inside the projects a person can open; stages that need approval cannot be jumped over |
+| `tests/integration/approved-plan.test.ts` | After a project starts, its approved budget and end date change only through an approved change request |
 | `tests/integration/setup-features.test.ts` | Milestones, versions, workflows, teams, workspaces, CSV import and notification preferences against the real database |
 | `tests/integration/query-count.test.ts` | No N+1 queries: bulk edits, CSV and plan import, moves, sprints, workflow changes, reminders and exports send the same number of SQL statements for 3 rows as for 15 |
 

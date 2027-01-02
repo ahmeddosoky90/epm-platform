@@ -48,7 +48,7 @@ Every endpoint is under `/api`, accepts and returns JSON, and authenticates with
 | Method and path | Permission | Purpose |
 | --- | --- | --- |
 | `GET`, `POST /projects` | `project:create` to create | List (scoped) and create |
-| `GET`, `PATCH`, `DELETE /projects/[id]` | Manager or `project:edit_all`; `project:archive` | Details, update, archive or restore |
+| `GET`, `PATCH`, `DELETE /projects/[id]` | Manager or `project:edit_all`; `project:archive` | Details, update, archive or restore. After the project starts, its approved budget, currency and end date change only through a change request |
 | `PUT /projects/[id]/members` | Manager | Add, change or remove a member |
 | `POST /projects/[id]/team` | Manager | Add everyone in a team |
 | `POST /projects/[id]/milestones`, `PATCH`, `DELETE /milestones/[id]` | `plan:edit` | Milestones; `{completed}` completes or reopens |

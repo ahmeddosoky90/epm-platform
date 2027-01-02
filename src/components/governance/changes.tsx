@@ -32,8 +32,8 @@ export function ChangeList({ data, canCreate, canManage, canApprove }: { data: a
         <div className="flex items-center gap-3 mt-3 flex-wrap">{c.approvals.map((a: any) => <span key={a.id} className="text-xs flex items-center gap-1"><span className="chip bg-black/5">{a.step}</span><span className="capitalize">{tr(a.approverRole.replace(/_/g, " ").toLowerCase())}</span><Chip color={a.decision === "APPROVED" ? "#34c759" : a.decision === "REJECTED" ? "#ff3b30" : "#8e8e93"}>{tr(a.decision)}</Chip>{a.approver && <span className="muted">{a.approver.name}</span>}</span>)}
           <span className="flex-1" />
           {current && c.status === "SUBMITTED" && canApprove && current.mine && <ApprovalActions approvalId={current.id} />}
-          {canManage && c.status === "APPROVED" && <button className="btn-primary btn-sm" onClick={() => act(c.id, tr("implement"))}>{tr("Implement change")}</button>}
-          {canManage && ["IMPLEMENTED", "REJECTED"].includes(c.status) && <button className="btn-secondary btn-sm" onClick={() => act(c.id, tr("close"))}>{tr("Close")}</button>}
+          {canManage && c.status === "APPROVED" && <button className="btn-primary btn-sm" onClick={() => act(c.id, "implement")}>{tr("Implement change")}</button>}
+          {canManage && ["IMPLEMENTED", "REJECTED"].includes(c.status) && <button className="btn-secondary btn-sm" onClick={() => act(c.id, "close")}>{tr("Close")}</button>}
         </div>
       </div>; })}</div>}
     <Modal open={open} onClose={() => setOpen(false)} title={tr("Raise change request")} wide>
