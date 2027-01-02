@@ -1,0 +1,30 @@
+name: Uptime check
+# A second opinion from outside: fails, and so notifies the repository owner, when the public address does not answer.
+# GitHub often starts it hours late. What has to run on time runs in Supabase (scripts/supabase-setup.sql).
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+concurrency: { group: uptime, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: scripts, sparse-checkout-cone-mode: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Read app URL from Render
+        run: node scripts/render.mjs export-env --optional APP_URL
+      - name: Health ping
+        if: env.RENDER_NOT_READY != 'true'
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 100 "$APP_URL/api/health") && [ "$code" = 200 ] && { echo "healthy"; exit 0; }
+            echo "attempt $i: $code"; sleep 15
+          done
+          echo "::error::Health check failed"; exit 1

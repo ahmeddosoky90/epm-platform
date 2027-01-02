@@ -143,7 +143,7 @@ async function sync() {
     await render("PUT", `/services/${svc.id}/env-vars`, Object.entries(env).map(([key, value]) => ({ key, value })));
     console.log(`Updated env vars: ${changed.sort().join(", ")}`);
   } else console.log("Env vars already up to date.");
-  output({ service_id: svc.id, app_url: appUrl, created: String(created) });
+  output({ service_id: svc.id, app_url: appUrl, render_url: svc.serviceDetails?.url || `https://${SERVICE_NAME}.onrender.com`, created: String(created) });
   return svc;
 }
 

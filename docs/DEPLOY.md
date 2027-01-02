@@ -7,7 +7,7 @@ Browser ──HTTPS/WSS──▶ Render free web service (server.ts: Next.js + S
                           ├──▶ Supabase Postgres (session pooler)
                           ├──▶ Supabase Storage (S3 API, bucket "epm-files")
                           └──▶ Supabase function "send-mail" (HTTPS) ──▶ Gmail
-GitHub Actions ──▶ migrations, Render API (create, configure, deploy, logs), health ping, reminders, backups
+GitHub Actions ──▶ migrations, Render API (create, configure, deploy, logs), uptime check, backups
 ```
 
 ## Secrets
@@ -52,8 +52,8 @@ Many networks in Egypt cannot connect to Render's addresses (measured on 2026-12
 | Workflow | When | What it does |
 | --- | --- | --- |
 | `ci.yml` | Every pull request and push to `main` | Typecheck, migrate and seed a throwaway Postgres, tests, build |
-| `deploy.yml` | Push to `main`, or run by hand | Migrate Supabase → create the bucket if needed → create or update the Render service and its settings → deploy this commit and wait for `/api/health` → full health check → create the first administrator if there are no users yet |
-| `cron.yml` | Every 10 minutes; reminders at minute 7 of each hour | Health ping (keeps the free service awake and the Supabase project active), `POST /api/jobs/reminders` |
+| `deploy.yml` | Push to `main`, or run by hand | Migrate Supabase → create the bucket if needed → create or update the Render service and its settings → deploy this commit and wait for `/api/health` → set up the [scheduled jobs](OPERATIONS.md#scheduled-jobs) in Supabase → full health check → create the first administrator if there are no users yet |
+| `uptime.yml` | Every 10 minutes, often late | Fails when the public address does not answer |
 | `ops.yml` | By hand | `status`, `health` (results without details), `logs` (outline only; messages are in the [system log](OPERATIONS.md)), `restart`, `rollback`, `migrate`, `sync-settings`, `rotate-edge-key`, `admin-access` (reset the admin's password from `ADMIN_PASSWORD`, or email a set-password link) |
 | `backup.yml` | Nightly 01:40 UTC, or by hand | `pg_dump` encrypted with `BACKUP_PASSPHRASE`, kept 30 days as an artifact |
 
@@ -63,11 +63,11 @@ The repository is public, so Actions logs are public. The scripts mask every sec
 
 ## Free-tier limits
 
-- **Sleep:** Render stops a free service after 15 minutes without traffic, and it takes about a minute to wake. The 10-minute ping usually prevents this, but GitHub can delay scheduled runs.
+- **Sleep:** Render stops a free service after 15 minutes without traffic, and it takes about a minute to wake. A call from Supabase every 10 minutes prevents this.
 - **Memory:** 512 MB. The app idles at about 270 MB; `NODE_OPTIONS=--max-old-space-size=384` is set.
 - **No SMTP:** Render's free tier blocks ports 25, 465 and 587, so the app cannot reach a mail server itself. Email goes through a Supabase function over HTTPS (see Email).
 - **No RDP in the browser:** that needs an always-on `guacd` service. `.rdp` download and SSH work.
-- **Supabase:** 500 MB database and 1 GB files. A project with no activity for 7 days is paused; the health ping prevents that.
+- **Supabase:** 500 MB database and 1 GB files. A project with no activity for 7 days is paused; the scheduled jobs prevent that.
 - **Disk:** Render's disk is wiped on every deploy, which is why files live in Supabase Storage.
 - **Builds:** Render builds the Dockerfile itself; free accounts have a monthly build-minute allowance.
 

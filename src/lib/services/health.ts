@@ -102,7 +102,7 @@ async function scheduledJobs(): Promise<Answer> {
   const last = await prisma.systemLog.findFirst({ where: { event: "job.reminders" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
   if (!last) return warn("The reminders job has not run since logging started");
   const hours = Math.round((Date.now() - last.createdAt.getTime()) / HOUR);
-  return hours >= 24 ? warn(`The reminders job last ran ${hours} hours ago`) : `the reminders job last ran ${hours ? `${hours} hours` : "less than an hour"} ago`;
+  return hours >= 3 ? warn(`The reminders job last ran ${hours} hours ago`) : `the reminders job last ran ${hours ? `${hours} hours` : "less than an hour"} ago`;
 }
 
 async function remoteDesktop(): Promise<Answer> {
